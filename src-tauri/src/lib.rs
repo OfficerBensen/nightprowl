@@ -13,13 +13,44 @@ mod vnc;
 
 pub use error::AppError;
 
+use std::sync::Arc;
+
+use tauri::Manager;
 use tracing_subscriber::EnvFilter;
+
+use commands::{AppState, connections as conn_cmd, transfer as transfer_cmd};
 
 pub fn run() {
     init_logging();
 
     let result = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![commands::app_info])
+        // Used from Rust only (import/export); the frontend has no dialog permission.
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&dir)?;
+            let db = db::Db::open(&dir.join("nightprowl.db"))?;
+            tracing::info!("connection store opened");
+            app.manage(AppState {
+                db,
+                secrets: Arc::new(secrets::KeyringStore),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::app_info,
+            conn_cmd::list_connections,
+            conn_cmd::create_connection,
+            conn_cmd::update_connection,
+            conn_cmd::delete_connection,
+            conn_cmd::duplicate_connection,
+            conn_cmd::list_folders,
+            conn_cmd::create_folder,
+            conn_cmd::update_folder,
+            conn_cmd::delete_folder,
+            transfer_cmd::export_connections,
+            transfer_cmd::import_connections,
+        ])
         .run(tauri::generate_context!());
 
     if let Err(e) = result {

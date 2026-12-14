@@ -1,0 +1,367 @@
+//! Types stored in SQLite and sent to the frontend. None of them carry a secret.
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{AppError, AppResult};
+
+pub const MAX_NAME_LEN: usize = 200;
+pub const MAX_HOST_LEN: usize = 255;
+pub const MAX_USERNAME_LEN: usize = 255;
+pub const MAX_PATH_LEN: usize = 4096;
+pub const MAX_NOTES_LEN: usize = 10_000;
+pub const MAX_TAG_LEN: usize = 64;
+pub const MAX_TAGS: usize = 32;
+
+macro_rules! string_enum {
+    ($(#[$meta:meta])* $name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        pub enum $name {
+            $(#[serde(rename = $text)] $variant),+
+        }
+
+        impl $name {
+            pub fn as_str(self) -> &'static str {
+                match self { $($name::$variant => $text),+ }
+            }
+
+            pub fn parse(s: &str) -> AppResult<Self> {
+                match s {
+                    $($text => Ok($name::$variant),)+
+                    other => Err(AppError::Database(format!(
+                        "unknown {} value in database: {other}",
+                        stringify!($name)
+                    ))),
+                }
+            }
+        }
+    };
+}
+
+string_enum!(
+    /// Remote protocol of a saved connection.
+    Protocol { Ssh => "ssh", Sftp => "sftp", Rdp => "rdp", Vnc => "vnc" }
+);
+
+string_enum!(
+    /// How the user authenticates. Only `Password` and `Key` (passphrase) have a stored secret.
+    AuthMethod {
+        None => "none",
+        Password => "password",
+        Key => "key",
+        Agent => "agent",
+        SmartCard => "smartcard",
+    }
+);
+
+string_enum!(
+    /// SSH algorithm profile (see CLAUDE.md, Crypto). Ignored for RDP and VNC.
+    CryptoProfile { Modern => "modern", Fips => "fips", Legacy => "legacy" }
+);
+
+impl AuthMethod {
+    /// Whether this method may have a secret (password or key passphrase) in the keyring.
+    /// Smart-card PINs are never stored.
+    pub fn stores_secret(self) -> bool {
+        matches!(self, AuthMethod::Password | AuthMethod::Key)
+    }
+
+    /// Auth methods the protocol supports.
+    pub fn allowed_for(self, protocol: Protocol) -> bool {
+        use AuthMethod as A;
+        match protocol {
+            Protocol::Ssh | Protocol::Sftp => {
+                matches!(self, A::Password | A::Key | A::Agent | A::SmartCard)
+            }
+            Protocol::Rdp => matches!(self, A::None | A::Password | A::SmartCard),
+            Protocol::Vnc => matches!(self, A::None | A::Password),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Folder {
+    pub id: String,
+    pub parent_id: Option<String>,
+    pub name: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FolderInput {
+    pub name: String,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+}
+
+/// A saved connection as the frontend sees it. `has_secret` says whether a password or
+/// passphrase is in the keyring; the secret itself never leaves the backend.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Connection {
+    pub id: String,
+    pub name: String,
+    pub protocol: Protocol,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth_method: AuthMethod,
+    pub key_path: Option<String>,
+    pub folder_id: Option<String>,
+    pub tags: Vec<String>,
+    pub notes: String,
+    pub crypto_profile: CryptoProfile,
+    pub has_secret: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Editable fields of a connection, as sent by the frontend and stored in exports.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConnectionInput {
+    pub name: String,
+    pub protocol: Protocol,
+    pub host: String,
+    pub port: u16,
+    #[serde(default)]
+    pub username: String,
+    pub auth_method: AuthMethod,
+    #[serde(default)]
+    pub key_path: Option<String>,
+    #[serde(default)]
+    pub folder_id: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default = "default_profile")]
+    pub crypto_profile: CryptoProfile,
+}
+
+fn default_profile() -> CryptoProfile {
+    CryptoProfile::Modern
+}
+
+impl From<&Connection> for ConnectionInput {
+    fn from(c: &Connection) -> Self {
+        ConnectionInput {
+            name: c.name.clone(),
+            protocol: c.protocol,
+            host: c.host.clone(),
+            port: c.port,
+            username: c.username.clone(),
+            auth_method: c.auth_method,
+            key_path: c.key_path.clone(),
+            folder_id: c.folder_id.clone(),
+            tags: c.tags.clone(),
+            notes: c.notes.clone(),
+            crypto_profile: c.crypto_profile,
+        }
+    }
+}
+
+fn invalid(msg: impl Into<String>) -> AppError {
+    AppError::InvalidInput(msg.into())
+}
+
+fn has_control_chars(s: &str) -> bool {
+    s.chars().any(char::is_control)
+}
+
+/// Trims and checks a display name (folder or connection).
+pub fn normalize_name(name: &str, what: &str) -> AppResult<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(invalid(format!("{what} name is required")));
+    }
+    if name.chars().count() > MAX_NAME_LEN {
+        return Err(invalid(format!(
+            "{what} name is longer than {MAX_NAME_LEN} characters"
+        )));
+    }
+    if has_control_chars(name) {
+        return Err(invalid(format!("{what} name contains control characters")));
+    }
+    Ok(name.to_owned())
+}
+
+impl ConnectionInput {
+    /// Trims fields, drops fields that do not apply, and rejects invalid input.
+    pub fn normalize(mut self) -> AppResult<Self> {
+        self.name = normalize_name(&self.name, "connection")?;
+
+        self.host = self.host.trim().to_owned();
+        if self.host.is_empty() {
+            return Err(invalid("host is required"));
+        }
+        if self.host.len() > MAX_HOST_LEN {
+            return Err(invalid(format!(
+                "host is longer than {MAX_HOST_LEN} characters"
+            )));
+        }
+        if self
+            .host
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err(invalid(
+                "host must not contain spaces or control characters",
+            ));
+        }
+
+        if self.port == 0 {
+            return Err(invalid("port must be between 1 and 65535"));
+        }
+
+        self.username = self.username.trim().to_owned();
+        if self.username.len() > MAX_USERNAME_LEN {
+            return Err(invalid(format!(
+                "username is longer than {MAX_USERNAME_LEN} characters"
+            )));
+        }
+        if has_control_chars(&self.username) {
+            return Err(invalid("username contains control characters"));
+        }
+
+        if !self.auth_method.allowed_for(self.protocol) {
+            return Err(invalid(format!(
+                "auth method '{}' is not available for {}",
+                self.auth_method.as_str(),
+                self.protocol.as_str()
+            )));
+        }
+
+        self.key_path = match self.auth_method {
+            AuthMethod::Key => {
+                let path = self.key_path.as_deref().map(str::trim).unwrap_or_default();
+                if path.is_empty() {
+                    return Err(invalid("private key path is required for key auth"));
+                }
+                if path.len() > MAX_PATH_LEN || has_control_chars(path) {
+                    return Err(invalid("private key path is invalid"));
+                }
+                Some(path.to_owned())
+            }
+            _ => None,
+        };
+
+        self.folder_id = self
+            .folder_id
+            .map(|f| f.trim().to_owned())
+            .filter(|f| !f.is_empty());
+
+        let mut tags: Vec<String> = Vec::new();
+        for tag in &self.tags {
+            let tag = tag.trim();
+            if tag.is_empty() || tags.iter().any(|t| t.eq_ignore_ascii_case(tag)) {
+                continue;
+            }
+            if tag.chars().count() > MAX_TAG_LEN || has_control_chars(tag) {
+                return Err(invalid(format!("tag '{tag}' is invalid")));
+            }
+            tags.push(tag.to_owned());
+        }
+        if tags.len() > MAX_TAGS {
+            return Err(invalid(format!("at most {MAX_TAGS} tags are allowed")));
+        }
+        tags.sort_by_key(|t| t.to_lowercase());
+        self.tags = tags;
+
+        if self.notes.chars().count() > MAX_NOTES_LEN {
+            return Err(invalid(format!(
+                "notes are longer than {MAX_NOTES_LEN} characters"
+            )));
+        }
+
+        if !matches!(self.protocol, Protocol::Ssh | Protocol::Sftp) {
+            self.crypto_profile = CryptoProfile::Modern;
+        }
+
+        Ok(self)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub(crate) fn ssh_input() -> ConnectionInput {
+        ConnectionInput {
+            name: " web-1 ".into(),
+            protocol: Protocol::Ssh,
+            host: " web1.example.com ".into(),
+            port: 22,
+            username: "deploy".into(),
+            auth_method: AuthMethod::Password,
+            key_path: Some("ignored".into()),
+            folder_id: Some("  ".into()),
+            tags: vec!["Prod".into(), " prod".into(), "".into(), "eu".into()],
+            notes: String::new(),
+            crypto_profile: CryptoProfile::Modern,
+        }
+    }
+
+    #[test]
+    fn normalize_trims_and_drops_irrelevant_fields() {
+        let n = ssh_input().normalize().unwrap();
+        assert_eq!(n.name, "web-1");
+        assert_eq!(n.host, "web1.example.com");
+        assert_eq!(n.key_path, None);
+        assert_eq!(n.folder_id, None);
+        assert_eq!(n.tags, vec!["eu".to_string(), "Prod".to_string()]);
+    }
+
+    #[test]
+    fn normalize_rejects_bad_input() {
+        let cases: Vec<fn(&mut ConnectionInput)> = vec![
+            |i| i.name = "   ".into(),
+            |i| i.host = "".into(),
+            |i| i.host = "two words".into(),
+            |i| i.port = 0,
+            |i| i.username = "a\nb".into(),
+            |i| i.auth_method = AuthMethod::None,
+            |i| {
+                i.auth_method = AuthMethod::Key;
+                i.key_path = None;
+            },
+            |i| i.tags = vec!["x".repeat(MAX_TAG_LEN + 1)],
+        ];
+        for mutate in cases {
+            let mut input = ssh_input();
+            mutate(&mut input);
+            assert!(matches!(input.normalize(), Err(AppError::InvalidInput(_))));
+        }
+    }
+
+    #[test]
+    fn auth_methods_per_protocol() {
+        assert!(AuthMethod::SmartCard.allowed_for(Protocol::Rdp));
+        assert!(!AuthMethod::Agent.allowed_for(Protocol::Rdp));
+        assert!(!AuthMethod::Key.allowed_for(Protocol::Vnc));
+        assert!(!AuthMethod::None.allowed_for(Protocol::Ssh));
+        assert!(!AuthMethod::SmartCard.stores_secret());
+    }
+
+    #[test]
+    fn crypto_profile_reset_for_non_ssh() {
+        let mut input = ssh_input();
+        input.protocol = Protocol::Rdp;
+        input.crypto_profile = CryptoProfile::Legacy;
+        assert_eq!(
+            input.normalize().unwrap().crypto_profile,
+            CryptoProfile::Modern
+        );
+    }
+
+    #[test]
+    fn enums_round_trip() {
+        for p in [Protocol::Ssh, Protocol::Sftp, Protocol::Rdp, Protocol::Vnc] {
+            assert_eq!(Protocol::parse(p.as_str()).unwrap(), p);
+            assert_eq!(serde_json::to_value(p).unwrap(), p.as_str());
+        }
+        assert!(AuthMethod::parse("kerberos").is_err());
+    }
+}

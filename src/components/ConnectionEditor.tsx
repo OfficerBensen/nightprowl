@@ -1,0 +1,331 @@
+import { useState, type FormEvent } from "react";
+import {
+  AUTH_METHODS,
+  DEFAULT_PORTS,
+  errorMessage,
+  ipc,
+  type AuthMethod,
+  type Connection,
+  type ConnectionInput,
+  type CryptoProfile,
+  type Folder,
+  type Protocol,
+  type SecretUpdate,
+} from "../lib/ipc";
+import { ConfirmButton } from "./ConfirmButton";
+import { folderOptions } from "./folders";
+
+interface Props {
+  /** null when creating a new connection. */
+  connection: Connection | null;
+  folders: Folder[];
+  defaultFolderId: string | null;
+  onSaved: (c: Connection) => void;
+  onDeleted: () => void;
+  onDuplicated: (c: Connection) => void;
+  onCancel: () => void;
+}
+
+const AUTH_LABELS: Record<AuthMethod, string> = {
+  password: "Password",
+  key: "Private key",
+  agent: "SSH agent",
+  smartcard: "Smart card (CAC/PIV)",
+  none: "None / ask when connecting",
+};
+
+const PROFILE_LABELS: Record<CryptoProfile, string> = {
+  modern: "Modern (default)",
+  fips: "FIPS",
+  legacy: "Legacy (insecure)",
+};
+
+function toInput(c: Connection | null, folderId: string | null): ConnectionInput {
+  if (!c) {
+    return {
+      name: "",
+      protocol: "ssh",
+      host: "",
+      port: 22,
+      username: "",
+      authMethod: "password",
+      keyPath: null,
+      folderId,
+      tags: [],
+      notes: "",
+      cryptoProfile: "modern",
+    };
+  }
+  const { name, protocol, host, port, username, authMethod, keyPath, folderId: f, tags, notes, cryptoProfile } = c;
+  return { name, protocol, host, port, username, authMethod, keyPath, folderId: f, tags, notes, cryptoProfile };
+}
+
+const isSsh = (p: Protocol) => p === "ssh" || p === "sftp";
+
+export function ConnectionEditor(props: Props) {
+  const { connection, folders } = props;
+  const [form, setForm] = useState<ConnectionInput>(() => toInput(connection, props.defaultFolderId));
+  const [tagText, setTagText] = useState(() => (connection?.tags ?? []).join(", "));
+  // The secret lives here only until the form is submitted; it is then cleared.
+  const [secret, setSecret] = useState("");
+  const [secretMode, setSecretMode] = useState<"keep" | "set" | "clear">(connection?.hasSecret ? "keep" : "set");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const set = <K extends keyof ConnectionInput>(key: K, value: ConnectionInput[K]) =>
+    setForm((f) => ({ ...f, [key]: value }));
+
+  const changeProtocol = (protocol: Protocol) =>
+    setForm((f) => ({
+      ...f,
+      protocol,
+      port: f.port === DEFAULT_PORTS[f.protocol] ? DEFAULT_PORTS[protocol] : f.port,
+      authMethod: AUTH_METHODS[protocol].includes(f.authMethod) ? f.authMethod : (AUTH_METHODS[protocol][0] ?? "password"),
+    }));
+
+  const storesSecret = form.authMethod === "password" || form.authMethod === "key";
+  const authChanged = connection !== null && connection.authMethod !== form.authMethod;
+  const hasSavedSecret = connection?.hasSecret === true && !authChanged;
+  const secretLabel = form.authMethod === "key" ? "Key passphrase" : "Password";
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    const input: ConnectionInput = {
+      ...form,
+      keyPath: form.authMethod === "key" ? form.keyPath : null,
+      tags: tagText
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean),
+    };
+    try {
+      let saved: Connection;
+      if (connection) {
+        let update: SecretUpdate = { action: "keep" };
+        if (storesSecret) {
+          if (!hasSavedSecret || secretMode === "set") {
+            update = secret ? { action: "set", value: secret } : hasSavedSecret ? { action: "keep" } : { action: "clear" };
+          } else if (secretMode === "clear") {
+            update = { action: "clear" };
+          }
+        }
+        saved = await ipc.updateConnection(connection.id, input, update);
+      } else {
+        saved = await ipc.createConnection(input, storesSecret && secret ? secret : null);
+      }
+      setSecret("");
+      props.onSaved(saved);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function run(action: () => Promise<void>) {
+    setError(null);
+    try {
+      await action();
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+
+  return (
+    <form className="editor" onSubmit={submit} autoComplete="off">
+      <header className="editor-head">
+        <h2>{connection ? `Edit ${connection.name}` : "New connection"}</h2>
+        {connection && (
+          <div className="editor-actions">
+            <button
+              type="button"
+              onClick={() => run(async () => props.onDuplicated(await ipc.duplicateConnection(connection.id)))}
+            >
+              Duplicate
+            </button>
+            <ConfirmButton
+              label="Delete"
+              confirmLabel="Confirm delete"
+              onConfirm={() =>
+                run(async () => {
+                  await ipc.deleteConnection(connection.id);
+                  props.onDeleted();
+                })
+              }
+            />
+          </div>
+        )}
+      </header>
+
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+
+      <div className="grid">
+        <label className="span-2">
+          Name
+          <input required maxLength={200} value={form.name} onChange={(e) => set("name", e.target.value)} />
+        </label>
+
+        <label>
+          Protocol
+          <select value={form.protocol} onChange={(e) => changeProtocol(e.target.value as Protocol)}>
+            <option value="ssh">SSH</option>
+            <option value="sftp">SFTP</option>
+            <option value="rdp">RDP</option>
+            <option value="vnc">VNC</option>
+          </select>
+        </label>
+
+        <label>
+          Folder
+          <select value={form.folderId ?? ""} onChange={(e) => set("folderId", e.target.value || null)}>
+            <option value="">(top level)</option>
+            {folderOptions(folders).map(({ folder, label }) => (
+              <option key={folder.id} value={folder.id}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label>
+          Host
+          <input
+            required
+            maxLength={255}
+            spellCheck={false}
+            value={form.host}
+            onChange={(e) => set("host", e.target.value)}
+          />
+        </label>
+
+        <label>
+          Port
+          <input
+            required
+            type="number"
+            min={1}
+            max={65535}
+            value={form.port}
+            onChange={(e) => set("port", Number(e.target.value))}
+          />
+        </label>
+
+        <label>
+          Username
+          <input
+            maxLength={255}
+            spellCheck={false}
+            value={form.username}
+            onChange={(e) => set("username", e.target.value)}
+          />
+        </label>
+
+        <label>
+          Authentication
+          <select value={form.authMethod} onChange={(e) => set("authMethod", e.target.value as AuthMethod)}>
+            {AUTH_METHODS[form.protocol].map((m) => (
+              <option key={m} value={m}>
+                {AUTH_LABELS[m]}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {form.authMethod === "key" && (
+          <label className="span-2">
+            Private key file
+            <input
+              required
+              spellCheck={false}
+              placeholder="~/.ssh/id_ed25519"
+              value={form.keyPath ?? ""}
+              onChange={(e) => set("keyPath", e.target.value)}
+            />
+          </label>
+        )}
+
+        {storesSecret && (
+          <fieldset className="span-2 secret">
+            <legend>{secretLabel}</legend>
+            {hasSavedSecret && (
+              <div className="radio-row">
+                {(["keep", "set", "clear"] as const).map((mode) => (
+                  <label key={mode} className="radio">
+                    <input
+                      type="radio"
+                      name="secret-mode"
+                      checked={secretMode === mode}
+                      onChange={() => setSecretMode(mode)}
+                    />
+                    {mode === "keep" ? "Keep saved" : mode === "set" ? "Replace" : "Forget"}
+                  </label>
+                ))}
+              </div>
+            )}
+            {(!hasSavedSecret || secretMode === "set") && (
+              <input
+                type="password"
+                aria-label={secretLabel}
+                placeholder={form.authMethod === "key" ? "Leave empty if the key has none" : "Leave empty to ask when connecting"}
+                value={secret}
+                onChange={(e) => setSecret(e.target.value)}
+              />
+            )}
+            <p className="hint">Stored in the OS keyring, never in the app database.</p>
+            {authChanged && connection?.hasSecret && (
+              <p className="hint">Changing the auth method forgets the saved secret.</p>
+            )}
+          </fieldset>
+        )}
+
+        {form.authMethod === "smartcard" && (
+          <p className="hint span-2">The card PIN is asked for when connecting and is never saved.</p>
+        )}
+
+        {isSsh(form.protocol) && (
+          <label>
+            Crypto profile
+            <select value={form.cryptoProfile} onChange={(e) => set("cryptoProfile", e.target.value as CryptoProfile)}>
+              {(Object.keys(PROFILE_LABELS) as CryptoProfile[]).map((p) => (
+                <option key={p} value={p}>
+                  {PROFILE_LABELS[p]}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        <label className={isSsh(form.protocol) ? "" : "span-2"}>
+          Tags
+          <input placeholder="prod, eu" value={tagText} onChange={(e) => setTagText(e.target.value)} />
+        </label>
+
+        {isSsh(form.protocol) && form.cryptoProfile === "legacy" && (
+          <p className="warning span-2" role="alert">
+            Legacy enables CBC ciphers, SHA-1 and ssh-rsa. Use it only for old devices that cannot do better.
+          </p>
+        )}
+
+        <label className="span-2">
+          Notes
+          <textarea rows={4} maxLength={10000} value={form.notes} onChange={(e) => set("notes", e.target.value)} />
+        </label>
+      </div>
+
+      <footer className="editor-foot">
+        <button type="button" onClick={props.onCancel}>
+          Cancel
+        </button>
+        <button type="submit" className="primary" disabled={busy}>
+          {connection ? "Save" : "Create"}
+        </button>
+      </footer>
+    </form>
+  );
+}

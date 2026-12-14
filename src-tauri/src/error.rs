@@ -8,6 +8,10 @@ pub enum AppError {
     NotFound(String),
     #[error("invalid input: {0}")]
     InvalidInput(String),
+    #[error("database error: {0}")]
+    Database(String),
+    #[error("secret store error: {0}")]
+    SecretStore(String),
     #[error("internal error: {0}")]
     Internal(String),
 }
@@ -17,6 +21,8 @@ impl AppError {
         match self {
             AppError::NotFound(_) => "not_found",
             AppError::InvalidInput(_) => "invalid_input",
+            AppError::Database(_) => "database",
+            AppError::SecretStore(_) => "secret_store",
             AppError::Internal(_) => "internal",
         }
     }
@@ -28,6 +34,13 @@ impl Serialize for AppError {
         s.serialize_field("kind", self.kind())?;
         s.serialize_field("message", &self.to_string())?;
         s.end()
+    }
+}
+
+impl From<rusqlite::Error> for AppError {
+    fn from(e: rusqlite::Error) -> Self {
+        // rusqlite messages carry SQL and constraint names, never bound values.
+        AppError::Database(e.to_string())
     }
 }
 

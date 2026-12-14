@@ -1,0 +1,253 @@
+//! JSON import/export of folders and connections. Exports never contain secrets or
+//! keyring references; imported connections start without a stored secret.
+
+use std::collections::{HashMap, HashSet};
+
+use rusqlite::Connection as SqliteConn;
+use serde::{Deserialize, Serialize};
+
+use super::models::{ConnectionInput, FolderInput};
+use super::{new_id, now, repo};
+use crate::error::{AppError, AppResult};
+
+pub const FORMAT: &str = "nightprowl-connections";
+pub const VERSION: u32 = 1;
+/// Refuse to parse import files larger than this.
+pub const MAX_IMPORT_BYTES: u64 = 16 * 1024 * 1024;
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExportFile {
+    pub format: String,
+    pub version: u32,
+    pub exported_at: i64,
+    pub folders: Vec<ExportFolder>,
+    pub connections: Vec<ExportConnection>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExportFolder {
+    pub id: String,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    pub name: String,
+}
+
+/// A connection in an export: exactly the editable fields, which hold no secrets.
+/// Unknown fields (such as a "password" someone added by hand) make the import fail.
+pub type ExportConnection = ConnectionInput;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportSummary {
+    pub folders: usize,
+    pub connections: usize,
+}
+
+pub fn export(conn: &SqliteConn) -> AppResult<ExportFile> {
+    let folders = repo::list_folders(conn)?
+        .into_iter()
+        .map(|f| ExportFolder {
+            id: f.id,
+            parent_id: f.parent_id,
+            name: f.name,
+        })
+        .collect();
+    let connections = repo::list_connections(conn)?
+        .iter()
+        .map(ExportConnection::from)
+        .collect();
+    Ok(ExportFile {
+        format: FORMAT.into(),
+        version: VERSION,
+        exported_at: now(),
+        folders,
+        connections,
+    })
+}
+
+pub fn parse(json: &str) -> AppResult<ExportFile> {
+    let file: ExportFile = serde_json::from_str(json)
+        .map_err(|e| AppError::InvalidInput(format!("not a valid Nightprowl export: {e}")))?;
+    if file.format != FORMAT {
+        return Err(AppError::InvalidInput(format!(
+            "unexpected format '{}', expected '{FORMAT}'",
+            file.format
+        )));
+    }
+    if file.version != VERSION {
+        return Err(AppError::InvalidInput(format!(
+            "unsupported export version {} (this app reads version {VERSION})",
+            file.version
+        )));
+    }
+    Ok(file)
+}
+
+/// Imports everything with fresh ids. Run inside a transaction: on error nothing is kept.
+/// Folders whose parent is missing (or that form a cycle) are placed at the top level.
+pub fn import(conn: &SqliteConn, file: ExportFile) -> AppResult<ImportSummary> {
+    let known: HashSet<&str> = file.folders.iter().map(|f| f.id.as_str()).collect();
+    if known.len() != file.folders.len() {
+        return Err(AppError::InvalidInput(
+            "duplicate folder id in import".into(),
+        ));
+    }
+
+    let mut id_map: HashMap<String, String> = HashMap::new();
+    let mut pending: Vec<&ExportFolder> = file.folders.iter().collect();
+    while !pending.is_empty() {
+        let before = pending.len();
+        let mut rest = Vec::new();
+        for f in pending {
+            let parent = match f.parent_id.as_deref() {
+                None => Some(None),
+                Some(p) if !known.contains(p) => Some(None),
+                Some(p) => id_map.get(p).map(|new| Some(new.clone())),
+            };
+            match parent {
+                Some(parent_id) => {
+                    let new = repo::insert_folder(
+                        conn,
+                        FolderInput {
+                            name: f.name.clone(),
+                            parent_id,
+                        },
+                    )
+                    .map_err(|e| prefix(e, &format!("folder '{}'", f.name)))?;
+                    id_map.insert(f.id.clone(), new.id);
+                }
+                None => rest.push(f),
+            }
+        }
+        if rest.len() == before {
+            // Cycle: break it by putting the first remaining folder at the top level.
+            let f = rest.remove(0);
+            let new = repo::insert_folder(
+                conn,
+                FolderInput {
+                    name: f.name.clone(),
+                    parent_id: None,
+                },
+            )?;
+            id_map.insert(f.id.clone(), new.id);
+        }
+        pending = rest;
+    }
+
+    let mut count = 0;
+    for c in file.connections {
+        let mut input = c;
+        input.folder_id = input.folder_id.and_then(|f| id_map.get(&f).cloned());
+        let name = input.name.clone();
+        repo::insert_connection(conn, &new_id(), input, None)
+            .map_err(|e| prefix(e, &format!("connection '{name}'")))?;
+        count += 1;
+    }
+
+    Ok(ImportSummary {
+        folders: id_map.len(),
+        connections: count,
+    })
+}
+
+fn prefix(e: AppError, what: &str) -> AppError {
+    match e {
+        AppError::InvalidInput(m) => AppError::InvalidInput(format!("{what}: {m}")),
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Db;
+    use crate::db::models::tests::ssh_input;
+
+    #[test]
+    fn export_import_round_trip_without_secrets() {
+        let src = Db::open_in_memory().unwrap();
+        let json = {
+            let conn = src.lock().unwrap();
+            let parent = repo::insert_folder(
+                &conn,
+                FolderInput {
+                    name: "Prod".into(),
+                    parent_id: None,
+                },
+            )
+            .unwrap();
+            let child = repo::insert_folder(
+                &conn,
+                FolderInput {
+                    name: "EU".into(),
+                    parent_id: Some(parent.id),
+                },
+            )
+            .unwrap();
+            let mut input = ssh_input();
+            input.folder_id = Some(child.id);
+            repo::insert_connection(&conn, &new_id(), input, Some("connection:x")).unwrap();
+            serde_json::to_string(&export(&conn).unwrap()).unwrap()
+        };
+        assert!(!json.contains("secret"));
+        assert!(!json.contains("connection:x"));
+
+        let dst = Db::open_in_memory().unwrap();
+        let mut conn = dst.lock().unwrap();
+        let tx = conn.transaction().unwrap();
+        let summary = import(&tx, parse(&json).unwrap()).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(
+            summary,
+            ImportSummary {
+                folders: 2,
+                connections: 1
+            }
+        );
+
+        let c = &repo::list_connections(&conn).unwrap()[0];
+        assert!(!c.has_secret);
+        let folder = repo::get_folder(&conn, c.folder_id.as_deref().unwrap()).unwrap();
+        assert_eq!(folder.name, "EU");
+        let parent = repo::get_folder(&conn, folder.parent_id.as_deref().unwrap()).unwrap();
+        assert_eq!(parent.name, "Prod");
+    }
+
+    #[test]
+    fn rejects_files_with_secret_fields_or_wrong_format() {
+        let base = r#"{"format":"nightprowl-connections","version":1,"exportedAt":0,"folders":[],"connections":[{"name":"a","protocol":"ssh","host":"h","port":22,"authMethod":"password","password":"hunter2"}]}"#;
+        assert!(parse(base).is_err());
+        assert!(
+            parse(r#"{"format":"other","version":1,"exportedAt":0,"folders":[],"connections":[]}"#)
+                .is_err()
+        );
+        assert!(parse(r#"{"format":"nightprowl-connections","version":9,"exportedAt":0,"folders":[],"connections":[]}"#).is_err());
+    }
+
+    #[test]
+    fn invalid_connection_rolls_back_whole_import() {
+        let json = r#"{"format":"nightprowl-connections","version":1,"exportedAt":0,
+            "folders":[{"id":"f1","name":"A"}],
+            "connections":[{"name":"","protocol":"ssh","host":"h","port":22,"authMethod":"agent"}]}"#;
+        let db = Db::open_in_memory().unwrap();
+        let mut conn = db.lock().unwrap();
+        {
+            let tx = conn.transaction().unwrap();
+            assert!(import(&tx, parse(json).unwrap()).is_err());
+        }
+        assert!(repo::list_folders(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn folder_cycles_are_broken() {
+        let json = r#"{"format":"nightprowl-connections","version":1,"exportedAt":0,
+            "folders":[{"id":"a","parentId":"b","name":"A"},{"id":"b","parentId":"a","name":"B"}],
+            "connections":[]}"#;
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.lock().unwrap();
+        let s = import(&conn, parse(json).unwrap()).unwrap();
+        assert_eq!(s.folders, 2);
+    }
+}

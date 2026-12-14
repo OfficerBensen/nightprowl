@@ -1,7 +1,22 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window. Only the commands the frontend calls; no plugins, no core APIs yet.",
-  "windows": ["main"],
-  "permissions": ["allow-app-info"]
+  "description": "Main window. Only the app's own commands; no plugin or core APIs are granted to the frontend.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-app-info",
+    "allow-list-connections",
+    "allow-create-connection",
+    "allow-update-connection",
+    "allow-delete-connection",
+    "allow-duplicate-connection",
+    "allow-list-folders",
+    "allow-create-folder",
+    "allow-update-folder",
+    "allow-delete-folder",
+    "allow-export-connections",
+    "allow-import-connections"
+  ]
 }

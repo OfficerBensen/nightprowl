@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-duplicate-connection"
+description = "Enables the duplicate_connection command without any pre-configured scope."
+commands.allow = ["duplicate_connection"]
+
+[[permission]]
+identifier = "deny-duplicate-connection"
+description = "Denies the duplicate_connection command without any pre-configured scope."
+commands.deny = ["duplicate_connection"]

@@ -124,7 +124,7 @@ Show the negotiated algorithms in the session tab's info panel.
 
 \- \[x] Phase 0 — scaffold
 
-\- \[ ] Phase 1 — connection store + secrets
+\- \[x] Phase 1 — connection store + secrets
 
 \- \[ ] Phase 2 — SSH sessions in tabs
 

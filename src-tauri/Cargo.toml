@@ -21,6 +21,11 @@ serde_json = "1"
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+keyring = "4.2"
+uuid = { version = "1.29", features = ["v4", "serde"] }
+zeroize = { version = "1.9", features = ["serde"] }
+tauri-plugin-dialog = "2.9"
 
 [lints.rust]
 unsafe_code = "forbid"

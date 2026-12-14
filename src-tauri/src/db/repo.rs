@@ -1,0 +1,391 @@
+//! Folder and connection queries. Every function takes a plain `rusqlite::Connection`,
+//! so callers can run several of them inside one transaction.
+
+use std::collections::HashMap;
+
+use rusqlite::{Connection as SqliteConn, OptionalExtension, Row, params};
+
+use super::models::{
+    AuthMethod, Connection, ConnectionInput, CryptoProfile, Folder, FolderInput, Protocol,
+    normalize_name,
+};
+use super::{new_id, now};
+use crate::error::{AppError, AppResult};
+
+// ---------- folders ----------
+
+fn folder_from_row(row: &Row<'_>) -> rusqlite::Result<Folder> {
+    Ok(Folder {
+        id: row.get("id")?,
+        parent_id: row.get("parent_id")?,
+        name: row.get("name")?,
+        created_at: row.get("created_at")?,
+    })
+}
+
+pub fn list_folders(conn: &SqliteConn) -> AppResult<Vec<Folder>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, parent_id, name, created_at FROM folders ORDER BY name COLLATE NOCASE",
+    )?;
+    let rows = stmt.query_map([], folder_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn get_folder(conn: &SqliteConn, id: &str) -> AppResult<Folder> {
+    conn.query_row(
+        "SELECT id, parent_id, name, created_at FROM folders WHERE id = ?1",
+        [id],
+        folder_from_row,
+    )
+    .optional()?
+    .ok_or_else(|| AppError::NotFound(format!("folder {id}")))
+}
+
+fn normalize_parent(parent_id: Option<String>) -> Option<String> {
+    parent_id
+        .map(|p| p.trim().to_owned())
+        .filter(|p| !p.is_empty())
+}
+
+pub fn insert_folder(conn: &SqliteConn, input: FolderInput) -> AppResult<Folder> {
+    insert_folder_with_id(conn, &new_id(), input)
+}
+
+pub(crate) fn insert_folder_with_id(
+    conn: &SqliteConn,
+    id: &str,
+    input: FolderInput,
+) -> AppResult<Folder> {
+    let name = normalize_name(&input.name, "folder")?;
+    let parent_id = normalize_parent(input.parent_id);
+    if let Some(parent) = &parent_id {
+        get_folder(conn, parent)?;
+    }
+    conn.execute(
+        "INSERT INTO folders (id, parent_id, name, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![id, parent_id, name, now()],
+    )?;
+    get_folder(conn, id)
+}
+
+pub fn update_folder(conn: &SqliteConn, id: &str, input: FolderInput) -> AppResult<Folder> {
+    get_folder(conn, id)?;
+    let name = normalize_name(&input.name, "folder")?;
+    let parent_id = normalize_parent(input.parent_id);
+
+    // Walk up from the new parent; reaching `id` means the move would create a cycle.
+    let mut cursor = parent_id.clone();
+    while let Some(current) = cursor {
+        if current == id {
+            return Err(AppError::InvalidInput(
+                "a folder cannot be moved into itself or one of its subfolders".into(),
+            ));
+        }
+        cursor = get_folder(conn, &current)?.parent_id;
+    }
+
+    conn.execute(
+        "UPDATE folders SET name = ?2, parent_id = ?3 WHERE id = ?1",
+        params![id, name, parent_id],
+    )?;
+    get_folder(conn, id)
+}
+
+/// Deletes a folder. Its subfolders and connections move up to the folder's parent.
+pub fn delete_folder(conn: &SqliteConn, id: &str) -> AppResult<()> {
+    let folder = get_folder(conn, id)?;
+    conn.execute(
+        "UPDATE folders SET parent_id = ?2 WHERE parent_id = ?1",
+        params![id, folder.parent_id],
+    )?;
+    conn.execute(
+        "UPDATE connections SET folder_id = ?2 WHERE folder_id = ?1",
+        params![id, folder.parent_id],
+    )?;
+    conn.execute("DELETE FROM folders WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+// ---------- connections ----------
+
+const CONNECTION_COLUMNS: &str = "id, name, protocol, host, port, username, auth_method, \
+     key_path, folder_id, notes, crypto_profile, secret_ref, created_at, updated_at";
+
+fn connection_from_row(row: &Row<'_>) -> rusqlite::Result<(Connection, Option<String>)> {
+    let protocol: String = row.get("protocol")?;
+    let auth: String = row.get("auth_method")?;
+    let profile: String = row.get("crypto_profile")?;
+    let secret_ref: Option<String> = row.get("secret_ref")?;
+    let to_sql_err = |e: AppError| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+    };
+    Ok((
+        Connection {
+            id: row.get("id")?,
+            name: row.get("name")?,
+            protocol: Protocol::parse(&protocol).map_err(to_sql_err)?,
+            host: row.get("host")?,
+            port: row.get("port")?,
+            username: row.get("username")?,
+            auth_method: AuthMethod::parse(&auth).map_err(to_sql_err)?,
+            key_path: row.get("key_path")?,
+            folder_id: row.get("folder_id")?,
+            tags: Vec::new(),
+            notes: row.get("notes")?,
+            crypto_profile: CryptoProfile::parse(&profile).map_err(to_sql_err)?,
+            has_secret: secret_ref.is_some(),
+            created_at: row.get("created_at")?,
+            updated_at: row.get("updated_at")?,
+        },
+        secret_ref,
+    ))
+}
+
+fn tags_by_connection(conn: &SqliteConn) -> AppResult<HashMap<String, Vec<String>>> {
+    let mut stmt =
+        conn.prepare("SELECT connection_id, tag FROM connection_tags ORDER BY tag COLLATE NOCASE")?;
+    let mut map: HashMap<String, Vec<String>> = HashMap::new();
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    for row in rows {
+        let (id, tag) = row?;
+        map.entry(id).or_default().push(tag);
+    }
+    Ok(map)
+}
+
+pub fn list_connections(conn: &SqliteConn) -> AppResult<Vec<Connection>> {
+    let mut tags = tags_by_connection(conn)?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {CONNECTION_COLUMNS} FROM connections ORDER BY name COLLATE NOCASE"
+    ))?;
+    let rows = stmt.query_map([], connection_from_row)?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (mut c, _) = row?;
+        c.tags = tags.remove(&c.id).unwrap_or_default();
+        out.push(c);
+    }
+    Ok(out)
+}
+
+/// Returns the connection and its keyring reference (backend-only).
+pub fn get_connection_with_ref(
+    conn: &SqliteConn,
+    id: &str,
+) -> AppResult<(Connection, Option<String>)> {
+    let (mut c, secret_ref) = conn
+        .query_row(
+            &format!("SELECT {CONNECTION_COLUMNS} FROM connections WHERE id = ?1"),
+            [id],
+            connection_from_row,
+        )
+        .optional()?
+        .ok_or_else(|| AppError::NotFound(format!("connection {id}")))?;
+    let mut stmt = conn.prepare(
+        "SELECT tag FROM connection_tags WHERE connection_id = ?1 ORDER BY tag COLLATE NOCASE",
+    )?;
+    c.tags = stmt
+        .query_map([id], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok((c, secret_ref))
+}
+
+pub fn get_connection(conn: &SqliteConn, id: &str) -> AppResult<Connection> {
+    Ok(get_connection_with_ref(conn, id)?.0)
+}
+
+fn check_folder(conn: &SqliteConn, folder_id: Option<&str>) -> AppResult<()> {
+    if let Some(f) = folder_id {
+        get_folder(conn, f)
+            .map_err(|_| AppError::InvalidInput(format!("folder {f} does not exist")))?;
+    }
+    Ok(())
+}
+
+fn write_tags(conn: &SqliteConn, id: &str, tags: &[String]) -> AppResult<()> {
+    conn.execute("DELETE FROM connection_tags WHERE connection_id = ?1", [id])?;
+    let mut stmt =
+        conn.prepare("INSERT INTO connection_tags (connection_id, tag) VALUES (?1, ?2)")?;
+    for tag in tags {
+        stmt.execute(params![id, tag])?;
+    }
+    Ok(())
+}
+
+/// Inserts a connection. `input` is normalized here; `secret_ref` is the keyring account
+/// if a secret is (about to be) stored for it.
+pub fn insert_connection(
+    conn: &SqliteConn,
+    id: &str,
+    input: ConnectionInput,
+    secret_ref: Option<&str>,
+) -> AppResult<Connection> {
+    let input = input.normalize()?;
+    check_folder(conn, input.folder_id.as_deref())?;
+    let ts = now();
+    conn.execute(
+        &format!(
+            "INSERT INTO connections ({CONNECTION_COLUMNS}) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)"
+        ),
+        params![
+            id,
+            input.name,
+            input.protocol.as_str(),
+            input.host,
+            input.port,
+            input.username,
+            input.auth_method.as_str(),
+            input.key_path,
+            input.folder_id,
+            input.notes,
+            input.crypto_profile.as_str(),
+            secret_ref,
+            ts,
+        ],
+    )?;
+    write_tags(conn, id, &input.tags)?;
+    get_connection(conn, id)
+}
+
+pub fn update_connection(
+    conn: &SqliteConn,
+    id: &str,
+    input: ConnectionInput,
+    secret_ref: Option<&str>,
+) -> AppResult<Connection> {
+    let input = input.normalize()?;
+    check_folder(conn, input.folder_id.as_deref())?;
+    let changed = conn.execute(
+        "UPDATE connections SET name = ?2, protocol = ?3, host = ?4, port = ?5, username = ?6, \
+         auth_method = ?7, key_path = ?8, folder_id = ?9, notes = ?10, crypto_profile = ?11, \
+         secret_ref = ?12, updated_at = ?13 WHERE id = ?1",
+        params![
+            id,
+            input.name,
+            input.protocol.as_str(),
+            input.host,
+            input.port,
+            input.username,
+            input.auth_method.as_str(),
+            input.key_path,
+            input.folder_id,
+            input.notes,
+            input.crypto_profile.as_str(),
+            secret_ref,
+            now(),
+        ],
+    )?;
+    if changed == 0 {
+        return Err(AppError::NotFound(format!("connection {id}")));
+    }
+    write_tags(conn, id, &input.tags)?;
+    get_connection(conn, id)
+}
+
+pub fn delete_connection(conn: &SqliteConn, id: &str) -> AppResult<()> {
+    if conn.execute("DELETE FROM connections WHERE id = ?1", [id])? == 0 {
+        return Err(AppError::NotFound(format!("connection {id}")));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Db;
+    use crate::db::models::tests::ssh_input;
+
+    fn folder(conn: &SqliteConn, name: &str, parent: Option<&str>) -> Folder {
+        insert_folder(
+            conn,
+            FolderInput {
+                name: name.into(),
+                parent_id: parent.map(Into::into),
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn connection_crud_round_trip() {
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.lock().unwrap();
+        let f = folder(&conn, "Prod", None);
+
+        let mut input = ssh_input();
+        input.folder_id = Some(f.id.clone());
+        let id = new_id();
+        let c = insert_connection(&conn, &id, input.clone(), Some("ref")).unwrap();
+        assert_eq!(c.name, "web-1");
+        assert!(c.has_secret);
+        assert_eq!(c.tags, vec!["eu".to_string(), "Prod".to_string()]);
+        assert_eq!(list_connections(&conn).unwrap(), vec![c.clone()]);
+
+        input.name = "web-2".into();
+        input.tags = vec!["staging".into()];
+        let u = update_connection(&conn, &id, input, None).unwrap();
+        assert_eq!(u.name, "web-2");
+        assert_eq!(u.tags, vec!["staging".to_string()]);
+        assert!(!u.has_secret);
+
+        delete_connection(&conn, &id).unwrap();
+        assert!(matches!(
+            get_connection(&conn, &id),
+            Err(AppError::NotFound(_))
+        ));
+        let tag_rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM connection_tags", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(tag_rows, 0);
+    }
+
+    #[test]
+    fn rejects_unknown_folder() {
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.lock().unwrap();
+        let mut input = ssh_input();
+        input.folder_id = Some("nope".into());
+        assert!(matches!(
+            insert_connection(&conn, &new_id(), input, None),
+            Err(AppError::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn folder_move_cycle_is_rejected() {
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.lock().unwrap();
+        let a = folder(&conn, "a", None);
+        let b = folder(&conn, "b", Some(&a.id));
+        let err = update_folder(
+            &conn,
+            &a.id,
+            FolderInput {
+                name: "a".into(),
+                parent_id: Some(b.id.clone()),
+            },
+        );
+        assert!(matches!(err, Err(AppError::InvalidInput(_))));
+    }
+
+    #[test]
+    fn deleting_folder_moves_children_up() {
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.lock().unwrap();
+        let a = folder(&conn, "a", None);
+        let b = folder(&conn, "b", Some(&a.id));
+        let c = folder(&conn, "c", Some(&b.id));
+        let mut input = ssh_input();
+        input.folder_id = Some(b.id.clone());
+        let id = new_id();
+        insert_connection(&conn, &id, input, None).unwrap();
+
+        delete_folder(&conn, &b.id).unwrap();
+        assert_eq!(
+            get_folder(&conn, &c.id).unwrap().parent_id,
+            Some(a.id.clone())
+        );
+        assert_eq!(get_connection(&conn, &id).unwrap().folder_id, Some(a.id));
+    }
+}

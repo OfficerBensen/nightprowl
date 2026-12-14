@@ -1,8 +1,19 @@
 //! Tauri command handlers. Every command returns `AppResult<T>`.
 
+pub mod connections;
+pub mod transfer;
+
 use serde::Serialize;
 
+use crate::db::Db;
 use crate::error::AppResult;
+use crate::secrets::SharedSecretStore;
+
+/// State managed by Tauri and shared by all commands.
+pub struct AppState {
+    pub db: Db,
+    pub secrets: SharedSecretStore,
+}
 
 #[derive(Debug, Serialize)]
 pub struct AppInfo {
