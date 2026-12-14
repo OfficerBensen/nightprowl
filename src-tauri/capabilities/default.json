@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main window. Only the commands the frontend calls; no plugins, no core APIs yet.",
+  "windows": ["main"],
+  "permissions": ["allow-app-info"]
+}

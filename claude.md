@@ -1,0 +1,140 @@
+\# Nightprowl — project brief
+
+
+
+\## What this is
+
+A cross-platform desktop remote-connection manager (Windows, Linux, macOS) built with Tauri 2 and Rust.
+
+It saves connections, opens many sessions at once in tabs, and supports SSH, SFTP file transfer, RDP and VNC.
+
+Single user, local only. No cloud sync, no telemetry.
+
+
+
+\## Stack
+
+\- Tauri 2, Rust stable, tokio runtime
+
+\- Frontend: React + TypeScript + Vite
+
+\- Terminal: xterm.js (@xterm/xterm) with the fit and web-links addons
+
+\- SSH: russh with the aws-lc-rs crypto backend and the kex-mlkem feature
+
+\- SFTP: russh-sftp, over the same SSH connection as the terminal
+
+\- Storage: SQLite via rusqlite, schema changes as numbered SQL migrations
+
+\- Secrets: keyring crate (Windows Credential Manager, macOS Keychain, Linux Secret Service)
+
+\- RDP: IronRDP (later phase). VNC: decided in its phase after evaluating Rust crates
+
+\- Smart cards: cryptoki (PKCS#11) for SSH keys on CAC/PIV cards; pcsc + ironrdp-rdpdr for RDP smart-card redirection
+
+
+
+\## Features
+
+\- Saved connections: name, protocol, host, port, username, auth method, folder, tags, notes, per-connection crypto profile
+
+\- Folder tree + search; duplicate, edit, delete; import/export as JSON without secrets
+
+\- Many concurrent sessions, each in its own tab; tabs can be closed, reordered and reconnected
+
+\- SSH: password, private key (with passphrase), ssh-agent, and smart-card (CAC/PIV) auth; terminal resize; copy/paste
+
+\- SFTP: browse remote dirs, upload and download files and folders, progress, cancel, overwrite prompt
+
+\- Host key verification with a known\_hosts store and a clear first-connect / key-changed prompt
+
+\- Smart cards: SSH login with the card's PIV Authentication key; RDP smart-card redirection so the remote Windows session sees the local reader
+
+
+
+\## Security rules (non-negotiable)
+
+\- Never store passwords, passphrases or private keys in SQLite, config files, logs or frontend state. SQLite holds only a keyring reference.
+
+\- Never log secrets or full session output. Logs record connect/disconnect, algorithms negotiated, and errors.
+
+\- Default SSH algorithm set is modern-only (see Crypto). Legacy algorithms only via an explicit per-connection Legacy profile that shows a warning.
+
+\- Reject a changed host key by default; the user must confirm replacing it.
+
+\- Zero secret buffers after use where the crate allows (zeroize).
+
+\- Never store or log a smart-card PIN. Prompt for it, keep it in memory only for that card session, and clear it on card removal or app lock.
+
+\- Private keys on a card never leave the card; all signing happens on the card through PKCS#11.
+
+\- Tauri capabilities: grant only the commands and plugins the app uses. Strict CSP in tauri.conf.json.
+
+
+
+\## Crypto (SSH)
+
+Modern profile, in preference order:
+
+\- Key exchange: mlkem768x25519-sha256, curve25519-sha256, ecdh-sha2-nistp384, ecdh-sha2-nistp256; strict KEX (Terrapin mitigation) on
+
+\- Ciphers: chacha20-poly1305@openssh.com, aes256-gcm@openssh.com, aes128-gcm@openssh.com, aes256-ctr
+
+\- MACs (only for CTR): hmac-sha2-512-etm@openssh.com, hmac-sha2-256-etm@openssh.com
+
+\- Host keys / user keys: ssh-ed25519, ecdsa-sha2-nistp256/384/521, rsa-sha2-512, rsa-sha2-256
+
+FIPS profile: NIST curves, AES-GCM, ecdsa/rsa-sha2 only; mlkem1024nistp384-sha384 first if the kex-mlkem-nistp feature is enabled.
+
+Legacy profile: adds CBC ciphers, SHA-1 MACs/KEX and ssh-rsa for old network gear. Off by default.
+
+Show the negotiated algorithms in the session tab's info panel.
+
+
+
+\## Architecture rules
+
+\- Rust backend owns all network I/O. The frontend never opens sockets.
+
+\- A SessionManager holds sessions in a map keyed by UUID. Each session runs in its own tokio task.
+
+\- Terminal output goes to the frontend as Tauri events (session:{id}:data); input, resize and close are Tauri commands.
+
+\- SFTP operations run on a separate SSH channel so transfers never block the terminal.
+
+\- All Tauri commands return Result<T, AppError> with a serializable error type; no unwrap/expect outside tests.
+
+\- Modules: db/, secrets/, ssh/, sftp/, session/, rdp/, vnc/, commands/.
+
+
+
+\## Conventions
+
+\- cargo fmt and cargo clippy -- -D warnings must pass; npm run lint must pass
+
+\- Unit tests for db, secrets and crypto-profile logic; integration tests against a local OpenSSH container
+
+\- Explain any new dependency (why it, what it pulls in) before adding it
+
+\- Small commits, one feature each; update the Progress section at the end of each phase
+
+
+
+\## Progress
+
+\- \[x] Phase 0 — scaffold
+
+\- \[ ] Phase 1 — connection store + secrets
+
+\- \[ ] Phase 2 — SSH sessions in tabs
+
+\- \[ ] Phase 3 — SFTP file transfer
+
+\- \[ ] Phase 4 — crypto profiles + host keys hardening
+
+\- \[ ] Phase 5 — RDP
+
+\- \[ ] Phase 6 — VNC + polish
+
+\- \[ ] Phase 7 — smart cards (CAC/PIV)
+

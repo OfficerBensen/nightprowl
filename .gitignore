@@ -1,0 +1,16 @@
+node_modules/
+dist/
+*.local
+.vite/
+src-tauri/target/
+src-tauri/gen/schemas/
+*.db
+*.sqlite
+*.log
+.env
+.env.*
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
