@@ -1,0 +1,5 @@
+[env]
+# aws-lc-sys (russh's crypto backend) needs NASM on Windows x86_64. Use the
+# prebuilt NASM objects shipped in the crate instead of requiring NASM installed.
+# Ignored on other platforms.
+AWS_LC_SYS_PREBUILT_NASM = "1"

@@ -2,12 +2,27 @@ import { useCallback, useEffect, useState } from "react";
 import { ConnectionEditor } from "./components/ConnectionEditor";
 import { FolderEditor } from "./components/FolderEditor";
 import { Sidebar, type Selection } from "./components/Sidebar";
-import { errorMessage, ipc, type Connection, type Folder } from "./lib/ipc";
+import { TerminalTab } from "./components/TerminalTab";
+import { errorMessage, ipc, type Connection, type Folder, type SessionState } from "./lib/ipc";
 
 type Pane =
   | { kind: "empty" }
   | { kind: "connection"; id: string | null; folderId: string | null }
   | { kind: "folder"; id: string | null; parentId: string | null };
+
+interface SessionTab {
+  tabId: string;
+  /** Snapshot taken when the tab opened; refreshed from the saved list while it exists. */
+  connection: Connection;
+  state: SessionState;
+}
+
+function reorder<T>(list: T[], from: number, to: number): T[] {
+  const next = [...list];
+  const moved = next.splice(from, 1);
+  next.splice(to, 0, ...moved);
+  return next;
+}
 
 export default function App() {
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -16,6 +31,10 @@ export default function App() {
   // Bumped to remount an editor when the same item is reopened.
   const [paneKey, setPaneKey] = useState(0);
   const [status, setStatus] = useState<{ text: string; error: boolean } | null>(null);
+  const [tabs, setTabs] = useState<SessionTab[]>([]);
+  /** null shows the connections pane. */
+  const [activeTab, setActiveTab] = useState<string | null>(null);
+  const [dragTab, setDragTab] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -34,6 +53,7 @@ export default function App() {
 
   const open = (p: Pane) => {
     setStatus(null);
+    setActiveTab(null);
     setPane(p);
     setPaneKey((k) => k + 1);
   };
@@ -50,6 +70,27 @@ export default function App() {
       : pane.kind === "folder" && pane.id
         ? { kind: "folder", id: pane.id }
         : null;
+
+  function connect(c: Connection) {
+    if (c.protocol !== "ssh" && c.protocol !== "sftp") {
+      setStatus({ text: `${c.protocol.toUpperCase()} sessions are not available yet.`, error: true });
+      return;
+    }
+    const tabId = crypto.randomUUID();
+    setTabs((t) => [...t, { tabId, connection: c, state: "connecting" }]);
+    setActiveTab(tabId);
+  }
+
+  function closeTab(tabId: string) {
+    const index = tabs.findIndex((t) => t.tabId === tabId);
+    const next = tabs.filter((t) => t.tabId !== tabId);
+    setTabs(next);
+    if (activeTab === tabId) setActiveTab(next[Math.min(index, next.length - 1)]?.tabId ?? null);
+  }
+
+  const setTabState = useCallback((tabId: string, state: SessionState) => {
+    setTabs((list) => list.map((t) => (t.tabId === tabId && t.state !== state ? { ...t, state } : t)));
+  }, []);
 
   async function doImport() {
     setStatus(null);
@@ -85,6 +126,7 @@ export default function App() {
         folders={folders}
         connections={connections}
         selection={selection}
+        onConnect={connect}
         onSelect={(s) => {
           if (!s) open({ kind: "empty" });
           else if (s.kind === "connection") open({ kind: "connection", id: s.id, folderId: null });
@@ -96,7 +138,61 @@ export default function App() {
         onExport={doExport}
       />
       <main className="workspace">
-        <div className="tabbar" role="tablist" aria-label="Sessions" />
+        <div className="tabbar" role="tablist" aria-label="Sessions">
+          <button
+            type="button"
+            role="tab"
+            className={`tab tab-home ${activeTab === null ? "active" : ""}`}
+            aria-selected={activeTab === null}
+            onClick={() => setActiveTab(null)}
+          >
+            Connections
+          </button>
+          {tabs.map((t, index) => {
+            const live = connections.find((c) => c.id === t.connection.id) ?? t.connection;
+            return (
+              <div
+                key={t.tabId}
+                className={`tab ${activeTab === t.tabId ? "active" : ""} ${dragTab === t.tabId ? "dragging" : ""}`}
+                draggable
+                onDragStart={(e) => {
+                  setDragTab(t.tabId);
+                  e.dataTransfer.effectAllowed = "move";
+                }}
+                onDragOver={(e) => {
+                  if (!dragTab || dragTab === t.tabId) return;
+                  e.preventDefault();
+                  const from = tabs.findIndex((x) => x.tabId === dragTab);
+                  if (from >= 0) setTabs((list) => reorder(list, from, index));
+                }}
+                onDragEnd={() => setDragTab(null)}
+                onAuxClick={(e) => {
+                  if (e.button === 1) closeTab(t.tabId);
+                }}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  className="tab-label"
+                  aria-selected={activeTab === t.tabId}
+                  title={`${live.username ? `${live.username}@` : ""}${live.host}:${live.port}`}
+                  onClick={() => setActiveTab(t.tabId)}
+                >
+                  <span className={`dot dot-${t.state}`} aria-hidden="true" />
+                  {live.name}
+                </button>
+                <button
+                  type="button"
+                  className="tab-close"
+                  aria-label={`Close ${live.name}`}
+                  onClick={() => closeTab(t.tabId)}
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })}
+        </div>
         {status && (
           <div className={`status ${status.error ? "error" : ""}`} role="status">
             <span>{status.text}</span>
@@ -105,7 +201,15 @@ export default function App() {
             </button>
           </div>
         )}
-        <section className="pane">
+        {tabs.map((t) => (
+          <TerminalTab
+            key={t.tabId}
+            connection={connections.find((c) => c.id === t.connection.id) ?? t.connection}
+            active={activeTab === t.tabId}
+            onState={(state) => setTabState(t.tabId, state)}
+          />
+        ))}
+        <section className="pane" hidden={activeTab !== null}>
           {pane.kind === "connection" && (pane.id === null || editing) ? (
             <ConnectionEditor
               key={paneKey}
@@ -117,6 +221,7 @@ export default function App() {
                 open({ kind: "connection", id: c.id, folderId: null });
                 setStatus({ text: `Saved ${c.name}.`, error: false });
               }}
+              onConnect={connect}
               onDuplicated={async (c) => {
                 await refresh();
                 open({ kind: "connection", id: c.id, folderId: null });

@@ -1,1 +1,4 @@
-//! SSH client on russh, crypto profiles and host-key verification (Phases 2 and 4).
+//! SSH client on russh: crypto profiles, host-key verification and user authentication.
+
+pub mod client;
+pub mod profile;

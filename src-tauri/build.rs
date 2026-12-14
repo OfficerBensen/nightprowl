@@ -12,6 +12,12 @@ const COMMANDS: &[&str] = &[
     "delete_folder",
     "export_connections",
     "import_connections",
+    "open_ssh_session",
+    "session_input",
+    "session_resize",
+    "close_session",
+    "answer_host_key",
+    "open_external_url",
 ];
 
 fn main() {

@@ -1,1 +1,381 @@
-//! SessionManager: sessions keyed by UUID, one tokio task each (Phase 2).
+//! SessionManager: live sessions keyed by UUID, each running in its own tokio task.
+//!
+//! Events sent to the frontend (the id is chosen by the frontend so it can subscribe
+//! before the session starts):
+//! - `session:{id}:status`  — `SessionStatus`
+//! - `session:{id}:hostkey` — `HostKeyRequest`, answered with `answer_host_key`
+//! - `session:{id}:data`    — terminal output as a UTF-8 string
+//!
+//! Terminal output is forwarded only; it is never logged.
+
+#[cfg(test)]
+mod integration;
+mod utf8;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use russh::{ChannelMsg, Disconnect};
+use serde::Serialize;
+use tokio::sync::{mpsc, oneshot};
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+use crate::db::Db;
+use crate::db::models::Connection;
+use crate::error::{AppError, AppResult};
+use crate::ssh::client::{self, HostKeyGate, NegotiatedAlgorithms, SessionError};
+use utf8::Utf8Decoder;
+
+/// Where session events go. Implemented by the Tauri app handle; tests can capture.
+pub trait EventSink: Send + Sync + 'static {
+    fn emit(&self, event: &str, payload: serde_json::Value);
+}
+
+impl EventSink for tauri::AppHandle {
+    fn emit(&self, event: &str, payload: serde_json::Value) {
+        if let Err(e) = tauri::Emitter::emit(self, event, payload) {
+            tracing::warn!(event, error = %e, "could not emit event");
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum SessionStatus {
+    Connecting,
+    /// Waiting for the user to accept or reject the host key.
+    HostKey,
+    Authenticating,
+    #[serde(rename_all = "camelCase")]
+    Connected {
+        algorithms: Option<NegotiatedAlgorithms>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Closed {
+        exit_status: Option<u32>,
+    },
+    Error {
+        error: SessionError,
+    },
+}
+
+enum SessionCmd {
+    Input(Vec<u8>),
+    Resize { cols: u32, rows: u32 },
+    Close,
+}
+
+type HostKeyReply = Arc<Mutex<Option<oneshot::Sender<bool>>>>;
+
+struct SessionEntry {
+    tx: mpsc::UnboundedSender<SessionCmd>,
+    host_key_reply: HostKeyReply,
+}
+
+#[derive(Default)]
+pub struct SessionManager {
+    sessions: Mutex<HashMap<Uuid, SessionEntry>>,
+}
+
+pub struct OpenParams {
+    pub id: Uuid,
+    pub connection: Connection,
+    pub secret: Option<Zeroizing<String>>,
+    pub cols: u32,
+    pub rows: u32,
+}
+
+fn lock_err() -> AppError {
+    AppError::Internal("session table lock poisoned".into())
+}
+
+/// Terminal size limits; also guards against nonsense from the frontend.
+fn clamp_size(cols: u32, rows: u32) -> (u32, u32) {
+    (cols.clamp(1, 1000), rows.clamp(1, 1000))
+}
+
+impl SessionManager {
+    /// Registers the session and starts its task. Returns immediately; progress is
+    /// reported through `session:{id}:status` events.
+    pub fn open_ssh(
+        self: &Arc<Self>,
+        events: Arc<dyn EventSink>,
+        db: Arc<Db>,
+        params: OpenParams,
+    ) -> AppResult<()> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let host_key_reply: HostKeyReply = Arc::new(Mutex::new(None));
+        {
+            let mut map = self.sessions.lock().map_err(|_| lock_err())?;
+            if map.contains_key(&params.id) {
+                return Err(AppError::InvalidInput(
+                    "session id is already in use".into(),
+                ));
+            }
+            map.insert(
+                params.id,
+                SessionEntry {
+                    tx,
+                    host_key_reply: host_key_reply.clone(),
+                },
+            );
+        }
+        let manager = Arc::clone(self);
+        tauri::async_runtime::spawn(async move {
+            let id = params.id;
+            run_ssh(events, db, params, rx, host_key_reply).await;
+            manager.remove(id);
+        });
+        Ok(())
+    }
+
+    fn remove(&self, id: Uuid) {
+        if let Ok(mut map) = self.sessions.lock() {
+            map.remove(&id);
+        }
+    }
+
+    fn send(&self, id: Uuid, cmd: SessionCmd) -> AppResult<()> {
+        let map = self.sessions.lock().map_err(|_| lock_err())?;
+        let entry = map
+            .get(&id)
+            .ok_or_else(|| AppError::NotFound(format!("session {id}")))?;
+        entry
+            .tx
+            .send(cmd)
+            .map_err(|_| AppError::NotFound(format!("session {id} has ended")))
+    }
+
+    pub fn input(&self, id: Uuid, data: Vec<u8>) -> AppResult<()> {
+        self.send(id, SessionCmd::Input(data))
+    }
+
+    pub fn resize(&self, id: Uuid, cols: u32, rows: u32) -> AppResult<()> {
+        let (cols, rows) = clamp_size(cols, rows);
+        self.send(id, SessionCmd::Resize { cols, rows })
+    }
+
+    /// Closes the session. Succeeds if it has already ended.
+    pub fn close(&self, id: Uuid) -> AppResult<()> {
+        let map = self.sessions.lock().map_err(|_| lock_err())?;
+        if let Some(entry) = map.get(&id) {
+            // Rejects a pending host-key prompt, then stops the task.
+            if let Ok(mut reply) = entry.host_key_reply.lock() {
+                reply.take();
+            }
+            let _ = entry.tx.send(SessionCmd::Close);
+        }
+        Ok(())
+    }
+
+    pub fn answer_host_key(&self, id: Uuid, accept: bool) -> AppResult<()> {
+        let map = self.sessions.lock().map_err(|_| lock_err())?;
+        let entry = map
+            .get(&id)
+            .ok_or_else(|| AppError::NotFound(format!("session {id}")))?;
+        let sender = entry
+            .host_key_reply
+            .lock()
+            .map_err(|_| lock_err())?
+            .take()
+            .ok_or_else(|| AppError::InvalidInput("no host key question is pending".into()))?;
+        let _ = sender.send(accept);
+        Ok(())
+    }
+}
+
+struct Emitter {
+    events: Arc<dyn EventSink>,
+    id: Uuid,
+}
+
+impl Emitter {
+    fn status(&self, status: &SessionStatus) {
+        match serde_json::to_value(status) {
+            Ok(v) => self.events.emit(&format!("session:{}:status", self.id), v),
+            Err(e) => tracing::error!(error = %e, "could not serialize session status"),
+        }
+    }
+
+    fn data(&self, text: String) {
+        if !text.is_empty() {
+            self.events.emit(
+                &format!("session:{}:data", self.id),
+                serde_json::Value::String(text),
+            );
+        }
+    }
+
+    fn fail(&self, error: SessionError) {
+        tracing::warn!(session = %self.id, kind = error.kind, error = %error.message, "ssh session failed");
+        self.status(&SessionStatus::Error { error });
+    }
+}
+
+async fn run_ssh(
+    events: Arc<dyn EventSink>,
+    db: Arc<Db>,
+    params: OpenParams,
+    mut rx: mpsc::UnboundedReceiver<SessionCmd>,
+    host_key_reply: HostKeyReply,
+) {
+    let OpenParams {
+        id,
+        connection: conn,
+        secret,
+        cols,
+        rows,
+    } = params;
+    let emit = Arc::new(Emitter { events, id });
+    emit.status(&SessionStatus::Connecting);
+    tracing::info!(session = %id, connection = %conn.id, host = %conn.host, port = conn.port, "ssh connecting");
+
+    let ask_emit = emit.clone();
+    let ask = Box::new(move |req: client::HostKeyRequest| {
+        let (tx, rx) = oneshot::channel();
+        if let Ok(mut slot) = host_key_reply.lock() {
+            *slot = Some(tx);
+        }
+        ask_emit.status(&SessionStatus::HostKey);
+        match serde_json::to_value(&req) {
+            Ok(v) => ask_emit
+                .events
+                .emit(&format!("session:{}:hostkey", ask_emit.id), v),
+            Err(e) => tracing::error!(error = %e, "could not serialize host key request"),
+        }
+        rx
+    });
+    let gate = Arc::new(HostKeyGate::new(db, conn.host.clone(), conn.port, ask));
+
+    // The user may close the tab while we connect; watch for that.
+    let connect =
+        async {
+            let mut connected = client::connect(&conn, gate).await?;
+            emit.status(&SessionStatus::Authenticating);
+            client::authenticate(&mut connected.handle, &conn, secret).await?;
+            let channel = connected.handle.channel_open_session().await.map_err(|e| {
+                SessionError::new("protocol", format!("could not open a channel: {e}"))
+            })?;
+            channel
+                .request_pty(false, "xterm-256color", cols, rows, 0, 0, &[])
+                .await
+                .map_err(|e| {
+                    SessionError::new("protocol", format!("could not request a terminal: {e}"))
+                })?;
+            channel.request_shell(false).await.map_err(|e| {
+                SessionError::new("protocol", format!("could not start a shell: {e}"))
+            })?;
+            Ok::<_, SessionError>((connected, channel))
+        };
+    let early_close = async {
+        loop {
+            match rx.recv().await {
+                Some(SessionCmd::Close) | None => break,
+                // Input and resizes before the shell is up are dropped.
+                Some(_) => {}
+            }
+        }
+    };
+    let (connected, mut channel) = tokio::select! {
+        r = connect => match r {
+            Ok(v) => v,
+            Err(e) => { emit.fail(e); return; }
+        },
+        () = early_close => {
+            tracing::info!(session = %id, "ssh connect cancelled");
+            emit.status(&SessionStatus::Closed { exit_status: None });
+            return;
+        }
+    };
+
+    if let Some(a) = &connected.algorithms {
+        tracing::info!(
+            session = %id,
+            kex = %a.kex,
+            host_key = %a.host_key,
+            cipher = %a.cipher_client_to_server,
+            mac = %a.mac_client_to_server,
+            strict_kex = a.strict_kex,
+            "ssh connected"
+        );
+    }
+    emit.status(&SessionStatus::Connected {
+        algorithms: connected.algorithms.clone(),
+    });
+
+    let mut decoder = Utf8Decoder::default();
+    let mut exit_status = None;
+    loop {
+        tokio::select! {
+            msg = channel.wait() => match msg {
+                Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
+                    emit.data(decoder.decode(&data));
+                }
+                Some(ChannelMsg::ExitStatus { exit_status: s }) => exit_status = Some(s),
+                Some(ChannelMsg::Close) | None => break,
+                Some(_) => {}
+            },
+            cmd = rx.recv() => match cmd {
+                Some(SessionCmd::Input(bytes)) => {
+                    if let Err(e) = channel.data_bytes(bytes).await {
+                        tracing::warn!(session = %id, error = %e, "ssh write failed");
+                        break;
+                    }
+                }
+                Some(SessionCmd::Resize { cols, rows }) => {
+                    let _ = channel.window_change(cols, rows, 0, 0).await;
+                }
+                Some(SessionCmd::Close) | None => {
+                    let _ = channel.close().await;
+                    break;
+                }
+            },
+        }
+    }
+    let _ = connected
+        .handle
+        .disconnect(Disconnect::ByApplication, "", "en")
+        .await;
+    tracing::info!(session = %id, ?exit_status, "ssh disconnected");
+    emit.status(&SessionStatus::Closed { exit_status });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_serializes_with_state_tag() {
+        let v = serde_json::to_value(SessionStatus::Closed {
+            exit_status: Some(0),
+        })
+        .unwrap();
+        assert_eq!(v["state"], "closed");
+        assert_eq!(v["exitStatus"], 0);
+        let v = serde_json::to_value(SessionStatus::Error {
+            error: SessionError::new("auth_failed", "no"),
+        })
+        .unwrap();
+        assert_eq!(v["state"], "error");
+        assert_eq!(v["error"]["kind"], "auth_failed");
+        assert_eq!(
+            serde_json::to_value(SessionStatus::HostKey).unwrap()["state"],
+            "hostKey"
+        );
+    }
+
+    #[test]
+    fn unknown_sessions_are_reported() {
+        let m = SessionManager::default();
+        let id = Uuid::new_v4();
+        assert!(matches!(m.input(id, vec![1]), Err(AppError::NotFound(_))));
+        assert!(m.close(id).is_ok());
+        assert!(m.answer_host_key(id, true).is_err());
+    }
+
+    #[test]
+    fn sizes_are_clamped() {
+        assert_eq!(clamp_size(0, 5000), (1, 1000));
+    }
+}

@@ -126,7 +126,7 @@ Show the negotiated algorithms in the session tab's info panel.
 
 \- \[x] Phase 1 — connection store + secrets
 
-\- \[ ] Phase 2 — SSH sessions in tabs
+\- \[x] Phase 2 — SSH sessions in tabs
 
 \- \[ ] Phase 3 — SFTP file transfer
 

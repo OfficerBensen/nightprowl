@@ -1,18 +1,23 @@
 //! Tauri command handlers. Every command returns `AppResult<T>`.
 
 pub mod connections;
+pub mod sessions;
 pub mod transfer;
+
+use std::sync::Arc;
 
 use serde::Serialize;
 
 use crate::db::Db;
 use crate::error::AppResult;
 use crate::secrets::SharedSecretStore;
+use crate::session::SessionManager;
 
 /// State managed by Tauri and shared by all commands.
 pub struct AppState {
-    pub db: Db,
+    pub db: Arc<Db>,
     pub secrets: SharedSecretStore,
+    pub sessions: Arc<SessionManager>,
 }
 
 #[derive(Debug, Serialize)]

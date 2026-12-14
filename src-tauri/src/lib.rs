@@ -18,7 +18,9 @@ use std::sync::Arc;
 use tauri::Manager;
 use tracing_subscriber::EnvFilter;
 
-use commands::{AppState, connections as conn_cmd, transfer as transfer_cmd};
+use commands::{
+    AppState, connections as conn_cmd, sessions as session_cmd, transfer as transfer_cmd,
+};
 
 pub fn run() {
     init_logging();
@@ -26,14 +28,17 @@ pub fn run() {
     let result = tauri::Builder::default()
         // Used from Rust only (import/export); the frontend has no dialog permission.
         .plugin(tauri_plugin_dialog::init())
+        // Used from Rust only (terminal links); the frontend has no opener permission.
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let db = db::Db::open(&dir.join("nightprowl.db"))?;
             tracing::info!("connection store opened");
             app.manage(AppState {
-                db,
+                db: Arc::new(db),
                 secrets: Arc::new(secrets::KeyringStore),
+                sessions: Arc::new(session::SessionManager::default()),
             });
             Ok(())
         })
@@ -50,6 +55,12 @@ pub fn run() {
             conn_cmd::delete_folder,
             transfer_cmd::export_connections,
             transfer_cmd::import_connections,
+            session_cmd::open_ssh_session,
+            session_cmd::session_input,
+            session_cmd::session_resize,
+            session_cmd::close_session,
+            session_cmd::answer_host_key,
+            session_cmd::open_external_url,
         ])
         .run(tauri::generate_context!());
 

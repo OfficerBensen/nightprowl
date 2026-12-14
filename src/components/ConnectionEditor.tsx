@@ -23,6 +23,7 @@ interface Props {
   onSaved: (c: Connection) => void;
   onDeleted: () => void;
   onDuplicated: (c: Connection) => void;
+  onConnect: (c: Connection) => void;
   onCancel: () => void;
 }
 
@@ -139,6 +140,11 @@ export function ConnectionEditor(props: Props) {
         <h2>{connection ? `Edit ${connection.name}` : "New connection"}</h2>
         {connection && (
           <div className="editor-actions">
+            {isSsh(connection.protocol) && (
+              <button type="button" className="primary" onClick={() => props.onConnect(connection)}>
+                Connect
+              </button>
+            )}
             <button
               type="button"
               onClick={() => run(async () => props.onDuplicated(await ipc.duplicateConnection(connection.id)))}

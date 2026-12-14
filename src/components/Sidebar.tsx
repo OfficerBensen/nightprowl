@@ -8,6 +8,8 @@ interface Props {
   connections: Connection[];
   selection: Selection;
   onSelect: (s: Selection) => void;
+  /** Opens a session (double-click or Enter on an SSH connection). */
+  onConnect: (c: Connection) => void;
   onNewConnection: () => void;
   onNewFolder: () => void;
   onImport: () => void;
@@ -24,7 +26,7 @@ function matches(c: Connection, q: string): boolean {
 }
 
 export function Sidebar(props: Props) {
-  const { folders, connections, selection, onSelect } = props;
+  const { folders, connections, selection, onSelect, onConnect } = props;
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
@@ -63,7 +65,8 @@ export function Sidebar(props: Props) {
         className={`tree-row ${selection?.kind === "connection" && selection.id === c.id ? "selected" : ""}`}
         style={{ paddingLeft: 8 + depth * 14 }}
         onClick={() => onSelect({ kind: "connection", id: c.id })}
-        title={`${c.username ? `${c.username}@` : ""}${c.host}:${c.port}`}
+        onDoubleClick={() => onConnect(c)}
+        title={`${c.username ? `${c.username}@` : ""}${c.host}:${c.port}${c.protocol === "ssh" || c.protocol === "sftp" ? " (double-click to connect)" : ""}`}
       >
         <span className={`proto proto-${c.protocol}`}>{c.protocol}</span>
         <span className="tree-label">{c.name}</span>

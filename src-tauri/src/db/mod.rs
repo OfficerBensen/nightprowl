@@ -1,6 +1,7 @@
 //! SQLite connection store with numbered migrations. Holds no secrets: a connection's
 //! password or passphrase lives in the OS keyring and SQLite keeps only its reference.
 
+pub mod known_hosts;
 pub mod models;
 pub mod repo;
 pub mod transfer;
@@ -15,7 +16,10 @@ use crate::error::{AppError, AppResult};
 
 /// Migrations in order. Migration N (1-based) brings the schema to `user_version` N.
 /// Never edit a shipped migration; add a new file instead.
-const MIGRATIONS: &[&str] = &[include_str!("../../migrations/0001_connections.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../../migrations/0001_connections.sql"),
+    include_str!("../../migrations/0002_known_hosts.sql"),
+];
 
 pub struct Db {
     conn: Mutex<SqliteConn>,

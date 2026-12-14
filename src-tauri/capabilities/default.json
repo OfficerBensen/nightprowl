@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window. Only the app's own commands; no plugin or core APIs are granted to the frontend.",
+  "description": "Main window. The app's own commands plus event listen/unlisten (session output); no other plugin or core APIs.",
   "windows": [
     "main"
   ],
@@ -17,6 +17,14 @@
     "allow-update-folder",
     "allow-delete-folder",
     "allow-export-connections",
-    "allow-import-connections"
+    "allow-import-connections",
+    "allow-open-ssh-session",
+    "allow-session-input",
+    "allow-session-resize",
+    "allow-close-session",
+    "allow-answer-host-key",
+    "allow-open-external-url",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
   ]
 }

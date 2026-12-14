@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 /** Mirrors `AppError` in src-tauri/src/error.rs (serialized as `{ kind, message }`). */
 export interface AppError {
@@ -88,6 +89,60 @@ export const AUTH_METHODS: Record<Protocol, AuthMethod[]> = {
   vnc: ["password", "none"],
 };
 
+/** Mirrors `ssh::client::NegotiatedAlgorithms`. */
+export interface NegotiatedAlgorithms {
+  kex: string;
+  hostKey: string;
+  cipherClientToServer: string;
+  cipherServerToClient: string;
+  macClientToServer: string;
+  macServerToClient: string;
+  strictKex: boolean;
+}
+
+/** Mirrors `ssh::client::SessionError`. */
+export interface SessionError {
+  kind: string;
+  message: string;
+}
+
+/** Mirrors `session::SessionStatus`. */
+export type SessionStatus =
+  | { state: "connecting" }
+  | { state: "hostKey" }
+  | { state: "authenticating" }
+  | { state: "connected"; algorithms: NegotiatedAlgorithms | null }
+  | { state: "closed"; exitStatus: number | null }
+  | { state: "error"; error: SessionError };
+
+export type SessionState = SessionStatus["state"];
+
+/** Mirrors `ssh::client::HostKeyRequest`. */
+export interface HostKeyRequest {
+  status: "unknown" | "changed";
+  host: string;
+  port: number;
+  algorithm: string;
+  fingerprint: string;
+  knownFingerprints: string[];
+}
+
+export interface SessionHandlers {
+  onData: (text: string) => void;
+  onStatus: (status: SessionStatus) => void;
+  onHostKey: (request: HostKeyRequest) => void;
+}
+
+/** Subscribes to a session's events; resolves to an unsubscribe function. */
+export async function listenSession(id: string, h: SessionHandlers): Promise<() => void> {
+  const offs = await Promise.all([
+    listen<string>(`session:${id}:data`, (e) => h.onData(e.payload)),
+    listen<SessionStatus>(`session:${id}:status`, (e) => h.onStatus(e.payload)),
+    listen<HostKeyRequest>(`session:${id}:hostkey`, (e) => h.onHostKey(e.payload)),
+  ]);
+  return () => offs.forEach((off) => off());
+}
+
 export const ipc = {
   appInfo: () => invoke<AppInfo>("app_info"),
 
@@ -108,4 +163,14 @@ export const ipc = {
   exportConnections: () => invoke<string | null>("export_connections"),
   /** Opens a native open dialog; resolves to counts, or null if cancelled. */
   importConnections: () => invoke<ImportSummary | null>("import_connections"),
+
+  /** Starts a session; subscribe with `listenSession(sessionId, …)` first. */
+  openSshSession: (sessionId: string, connectionId: string, cols: number, rows: number, secret: string | null) =>
+    invoke<null>("open_ssh_session", { sessionId, connectionId, cols, rows, secret }),
+  sessionInput: (sessionId: string, data: string) => invoke<null>("session_input", { sessionId, data }),
+  sessionResize: (sessionId: string, cols: number, rows: number) =>
+    invoke<null>("session_resize", { sessionId, cols, rows }),
+  closeSession: (sessionId: string) => invoke<null>("close_session", { sessionId }),
+  answerHostKey: (sessionId: string, accept: boolean) => invoke<null>("answer_host_key", { sessionId, accept }),
+  openExternalUrl: (url: string) => invoke<null>("open_external_url", { url }),
 };
