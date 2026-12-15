@@ -189,7 +189,7 @@ export function ConnectionEditor(props: Props) {
         <h2>{connection ? `Edit ${connection.name}` : "New connection"}</h2>
         {connection && (
           <div className="editor-actions">
-            {isSsh(connection.protocol) && (
+            {connection.protocol !== "vnc" && (
               <button type="button" className="primary" disabled={busy} onClick={() => connectClicked(connection)}>
                 Connect
               </button>

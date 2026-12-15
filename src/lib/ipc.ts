@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 /** Mirrors `AppError` in src-tauri/src/error.rs (serialized as `{ kind, message }`). */
@@ -122,12 +122,34 @@ export interface SessionError {
   message: string;
 }
 
+/** Mirrors `rdp::RdpInfo`. */
+export interface RdpInfo {
+  /** "NLA (CredSSP)" or "TLS". */
+  security: string;
+  tlsVersion: string;
+  tlsCipherSuite: string;
+  certificateFingerprint: string;
+  certificateSubject: string;
+  /** "system": chains to the OS trust store; "pinned": trusted by you at first connect. */
+  certificateTrust: "system" | "pinned";
+  width: number;
+  height: number;
+}
+
+/** Mirrors `rdp::input::InputEvent`. */
+export type RdpInputEvent =
+  | { type: "mouseMove"; x: number; y: number }
+  | { type: "mouseButton"; button: number; down: boolean }
+  | { type: "wheel"; vertical: boolean; delta: number }
+  | { type: "key"; scancode: number; down: boolean }
+  | { type: "releaseAll" };
+
 /** Mirrors `session::SessionStatus`. */
 export type SessionStatus =
   | { state: "connecting" }
   | { state: "hostKey" }
   | { state: "authenticating" }
-  | { state: "connected"; algorithms: NegotiatedAlgorithms | null }
+  | { state: "connected"; algorithms: NegotiatedAlgorithms | null; rdp: RdpInfo | null }
   | { state: "closed"; exitStatus: number | null }
   | { state: "error"; error: SessionError };
 
@@ -238,6 +260,19 @@ export const ipc = {
   /** Starts a session; subscribe with `listenSession(sessionId, …)` first. */
   openSshSession: (sessionId: string, connectionId: string, cols: number, rows: number, secret: string | null) =>
     invoke<null>("open_ssh_session", { sessionId, connectionId, cols, rows, secret }),
+  /** Starts an RDP session; subscribe with `listenSession(sessionId, …)` first. Frames arrive on
+   * `frames` as binary messages (see src-tauri/src/rdp/frames.rs). */
+  openRdpSession: (
+    sessionId: string,
+    connectionId: string,
+    width: number,
+    height: number,
+    secret: string | null,
+    frames: Channel<ArrayBuffer>,
+  ) => invoke<null>("open_rdp_session", { sessionId, connectionId, width, height, secret, frames }),
+  rdpInput: (sessionId: string, events: RdpInputEvent[]) => invoke<null>("rdp_input", { sessionId, events }),
+  rdpResize: (sessionId: string, width: number, height: number) =>
+    invoke<null>("rdp_resize", { sessionId, width, height }),
   sessionInput: (sessionId: string, data: string) => invoke<null>("session_input", { sessionId, data }),
   sessionResize: (sessionId: string, cols: number, rows: number) =>
     invoke<null>("session_resize", { sessionId, cols, rows }),

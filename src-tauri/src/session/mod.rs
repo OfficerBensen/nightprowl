@@ -4,9 +4,12 @@
 //! before the session starts):
 //! - `session:{id}:status`  — `SessionStatus`
 //! - `session:{id}:hostkey` — `HostKeyRequest`, answered with `answer_host_key`
-//! - `session:{id}:data`    — terminal output as a UTF-8 string
+//! - `session:{id}:data`    — terminal output as a UTF-8 string (SSH)
 //!
-//! Terminal output is forwarded only; it is never logged.
+//! RDP sessions (see rdp/) use the same status and host-key events (the "host key" is
+//! the server's TLS certificate); their frames go over a Tauri channel instead.
+//!
+//! Terminal output and frames are forwarded only; they are never logged.
 //!
 //! Once connected, the session's SSH handle is shared so SFTP (see sftp/) can open its
 //! own channel on the same connection without going through the terminal task.
@@ -29,6 +32,7 @@ use zeroize::Zeroizing;
 use crate::db::Db;
 use crate::db::models::Connection;
 use crate::error::{AppError, AppResult};
+use crate::rdp::{self, RdpCmd, RdpInfo, RdpParams, input::InputEvent};
 use crate::ssh::client::{self, ClientHandler, HostKeyGate, NegotiatedAlgorithms, SessionError};
 use utf8::Utf8Decoder;
 
@@ -54,7 +58,10 @@ pub enum SessionStatus {
     Authenticating,
     #[serde(rename_all = "camelCase")]
     Connected {
+        /// SSH only.
         algorithms: Option<NegotiatedAlgorithms>,
+        /// RDP only.
+        rdp: Option<Box<RdpInfo>>,
     },
     #[serde(rename_all = "camelCase")]
     Closed {
@@ -71,7 +78,7 @@ enum SessionCmd {
     Close,
 }
 
-type HostKeyReply = Arc<Mutex<Option<oneshot::Sender<bool>>>>;
+pub(crate) type HostKeyReply = Arc<Mutex<Option<oneshot::Sender<bool>>>>;
 /// The authenticated SSH connection, set while the session is connected.
 type HandleSlot = Arc<Mutex<Option<Arc<Handle<ClientHandler>>>>>;
 /// The session's SFTP channel, opened on first use.
@@ -81,11 +88,20 @@ type SftpSlot = Arc<tokio::sync::Mutex<Option<Arc<SftpSession>>>>;
 /// links and large directories).
 const SFTP_TIMEOUT_SECS: u64 = 60;
 
+enum Control {
+    Ssh {
+        tx: mpsc::UnboundedSender<SessionCmd>,
+        handle: HandleSlot,
+        sftp: SftpSlot,
+    },
+    Rdp {
+        tx: mpsc::UnboundedSender<RdpCmd>,
+    },
+}
+
 struct SessionEntry {
-    tx: mpsc::UnboundedSender<SessionCmd>,
+    control: Control,
     host_key_reply: HostKeyReply,
-    handle: HandleSlot,
-    sftp: SftpSlot,
 }
 
 #[derive(Default)]
@@ -111,6 +127,24 @@ fn clamp_size(cols: u32, rows: u32) -> (u32, u32) {
 }
 
 impl SessionManager {
+    fn register(&self, id: Uuid, control: Control) -> AppResult<HostKeyReply> {
+        let host_key_reply: HostKeyReply = Arc::new(Mutex::new(None));
+        let mut map = self.sessions.lock().map_err(|_| lock_err())?;
+        if map.contains_key(&id) {
+            return Err(AppError::InvalidInput(
+                "session id is already in use".into(),
+            ));
+        }
+        map.insert(
+            id,
+            SessionEntry {
+                control,
+                host_key_reply: host_key_reply.clone(),
+            },
+        );
+        Ok(host_key_reply)
+    }
+
     /// Registers the session and starts its task. Returns immediately; progress is
     /// reported through `session:{id}:status` events.
     pub fn open_ssh(
@@ -120,25 +154,15 @@ impl SessionManager {
         params: OpenParams,
     ) -> AppResult<()> {
         let (tx, rx) = mpsc::unbounded_channel();
-        let host_key_reply: HostKeyReply = Arc::new(Mutex::new(None));
         let handle: HandleSlot = Arc::new(Mutex::new(None));
-        {
-            let mut map = self.sessions.lock().map_err(|_| lock_err())?;
-            if map.contains_key(&params.id) {
-                return Err(AppError::InvalidInput(
-                    "session id is already in use".into(),
-                ));
-            }
-            map.insert(
-                params.id,
-                SessionEntry {
-                    tx,
-                    host_key_reply: host_key_reply.clone(),
-                    handle: handle.clone(),
-                    sftp: Arc::default(),
-                },
-            );
-        }
+        let host_key_reply = self.register(
+            params.id,
+            Control::Ssh {
+                tx,
+                handle: handle.clone(),
+                sftp: Arc::default(),
+            },
+        )?;
         let manager = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
             let id = params.id;
@@ -146,6 +170,46 @@ impl SessionManager {
             manager.remove(id);
         });
         Ok(())
+    }
+
+    /// Registers an RDP session and starts its task; like `open_ssh`.
+    pub fn open_rdp(
+        self: &Arc<Self>,
+        events: Arc<dyn EventSink>,
+        db: Arc<Db>,
+        params: RdpParams,
+    ) -> AppResult<()> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let host_key_reply = self.register(params.id, Control::Rdp { tx })?;
+        let manager = Arc::clone(self);
+        tauri::async_runtime::spawn(async move {
+            let id = params.id;
+            let emit = Arc::new(Emitter { events, id });
+            rdp::run(emit, db, params, rx, host_key_reply).await;
+            manager.remove(id);
+        });
+        Ok(())
+    }
+
+    fn rdp_send(&self, id: Uuid, cmd: RdpCmd) -> AppResult<()> {
+        let map = self.sessions.lock().map_err(|_| lock_err())?;
+        let entry = map
+            .get(&id)
+            .ok_or_else(|| AppError::NotFound(format!("session {id}")))?;
+        let Control::Rdp { tx } = &entry.control else {
+            return Err(AppError::InvalidInput("not an RDP session".into()));
+        };
+        tx.send(cmd)
+            .map_err(|_| AppError::NotFound(format!("session {id} has ended")))
+    }
+
+    pub fn rdp_input(&self, id: Uuid, events: Vec<InputEvent>) -> AppResult<()> {
+        self.rdp_send(id, RdpCmd::Input(events))
+    }
+
+    pub fn rdp_resize(&self, id: Uuid, width: u32, height: u32) -> AppResult<()> {
+        let (width, height) = rdp::clamp_desktop_size(width, height);
+        self.rdp_send(id, RdpCmd::Resize { width, height })
     }
 
     fn remove(&self, id: Uuid) {
@@ -159,9 +223,10 @@ impl SessionManager {
         let entry = map
             .get(&id)
             .ok_or_else(|| AppError::NotFound(format!("session {id}")))?;
-        entry
-            .tx
-            .send(cmd)
+        let Control::Ssh { tx, .. } = &entry.control else {
+            return Err(AppError::InvalidInput("not a terminal session".into()));
+        };
+        tx.send(cmd)
             .map_err(|_| AppError::NotFound(format!("session {id} has ended")))
     }
 
@@ -182,7 +247,14 @@ impl SessionManager {
             if let Ok(mut reply) = entry.host_key_reply.lock() {
                 reply.take();
             }
-            let _ = entry.tx.send(SessionCmd::Close);
+            match &entry.control {
+                Control::Ssh { tx, .. } => {
+                    let _ = tx.send(SessionCmd::Close);
+                }
+                Control::Rdp { tx } => {
+                    let _ = tx.send(RdpCmd::Close);
+                }
+            }
         }
         Ok(())
     }
@@ -210,8 +282,13 @@ impl SessionManager {
             let entry = map
                 .get(&id)
                 .ok_or_else(|| AppError::NotFound(format!("session {id}")))?;
-            let handle = entry.handle.lock().map_err(|_| lock_err())?.clone();
-            (handle, entry.sftp.clone())
+            let Control::Ssh { handle, sftp, .. } = &entry.control else {
+                return Err(AppError::InvalidInput(
+                    "file transfer needs an SSH session".into(),
+                ));
+            };
+            let handle = handle.lock().map_err(|_| lock_err())?.clone();
+            (handle, sftp.clone())
         };
         let handle = handle
             .filter(|h| !h.is_closed())
@@ -239,13 +316,13 @@ impl SessionManager {
     }
 }
 
-struct Emitter {
+pub(crate) struct Emitter {
     events: Arc<dyn EventSink>,
     id: Uuid,
 }
 
 impl Emitter {
-    fn status(&self, status: &SessionStatus) {
+    pub(crate) fn status(&self, status: &SessionStatus) {
         match serde_json::to_value(status) {
             Ok(v) => self.events.emit(&format!("session:{}:status", self.id), v),
             Err(e) => tracing::error!(error = %e, "could not serialize session status"),
@@ -261,9 +338,28 @@ impl Emitter {
         }
     }
 
-    fn fail(&self, error: SessionError) {
-        tracing::warn!(session = %self.id, kind = error.kind, error = %error.message, "ssh session failed");
+    pub(crate) fn fail(&self, error: SessionError) {
+        tracing::warn!(session = %self.id, kind = error.kind, error = %error.message, "session failed");
         self.status(&SessionStatus::Error { error });
+    }
+
+    /// Shows the host-key (or certificate) prompt; the receiver yields the answer, and a
+    /// dropped sender (tab closed) means "reject".
+    pub(crate) fn ask_host_key(
+        &self,
+        reply: &HostKeyReply,
+        req: &client::HostKeyRequest,
+    ) -> oneshot::Receiver<bool> {
+        let (tx, rx) = oneshot::channel();
+        if let Ok(mut slot) = reply.lock() {
+            *slot = Some(tx);
+        }
+        self.status(&SessionStatus::HostKey);
+        match serde_json::to_value(req) {
+            Ok(v) => self.events.emit(&format!("session:{}:hostkey", self.id), v),
+            Err(e) => tracing::error!(error = %e, "could not serialize host key request"),
+        }
+        rx
     }
 }
 
@@ -287,20 +383,8 @@ async fn run_ssh(
     tracing::info!(session = %id, connection = %conn.id, host = %conn.host, port = conn.port, "ssh connecting");
 
     let ask_emit = emit.clone();
-    let ask = Box::new(move |req: client::HostKeyRequest| {
-        let (tx, rx) = oneshot::channel();
-        if let Ok(mut slot) = host_key_reply.lock() {
-            *slot = Some(tx);
-        }
-        ask_emit.status(&SessionStatus::HostKey);
-        match serde_json::to_value(&req) {
-            Ok(v) => ask_emit
-                .events
-                .emit(&format!("session:{}:hostkey", ask_emit.id), v),
-            Err(e) => tracing::error!(error = %e, "could not serialize host key request"),
-        }
-        rx
-    });
+    let ask =
+        Box::new(move |req: client::HostKeyRequest| ask_emit.ask_host_key(&host_key_reply, &req));
     let gate = Arc::new(HostKeyGate::new(
         db,
         conn.host.clone(),
@@ -370,7 +454,10 @@ async fn run_ssh(
     if let Ok(mut slot) = handle_slot.lock() {
         *slot = Some(handle.clone());
     }
-    emit.status(&SessionStatus::Connected { algorithms });
+    emit.status(&SessionStatus::Connected {
+        algorithms,
+        rdp: None,
+    });
 
     let mut decoder = Utf8Decoder::default();
     let mut exit_status = None;

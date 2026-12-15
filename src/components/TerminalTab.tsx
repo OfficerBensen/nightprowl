@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -14,6 +14,7 @@ import {
   type SessionStatus,
 } from "../lib/ipc";
 import { FilesPanel } from "./FilesPanel";
+import { HostKeyDialog, SecretDialog, type SecretKind } from "./SessionDialogs";
 
 interface Props {
   connection: Connection;
@@ -22,8 +23,6 @@ interface Props {
   /** Closes this tab (Enter after the session has ended). */
   onClose: () => void;
 }
-
-type SecretKind = "password" | "passphrase";
 
 const STATE_TEXT: Record<SessionState, string> = {
   connecting: "Connecting…",
@@ -358,116 +357,3 @@ const PROFILE_NAMES: Record<NegotiatedAlgorithms["profile"], string> = {
 
 /** Ciphers with built-in integrity; the MAC is shown only for the others. */
 const AEAD = new Set(["chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes128-gcm@openssh.com"]);
-
-function HostKeyDialog({ request, onAnswer }: { request: HostKeyRequest; onAnswer: (accept: boolean) => void }) {
-  const changed = request.status === "changed";
-  // A changed key needs an explicit acknowledgement before it can replace the trusted one.
-  const [verified, setVerified] = useState(false);
-  return (
-    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="hostkey-title">
-      <div className={`dialog ${changed ? "dialog-danger" : ""}`}>
-        <h3 id="hostkey-title">{changed ? "Host key has changed" : "Unknown host"}</h3>
-        {changed ? (
-          <p className="error">
-            The key presented by {request.host}:{request.port} does not match the trusted key. This can mean someone
-            is intercepting the connection, or the server was reinstalled. Only continue if you have confirmed the new
-            fingerprint with the server's administrator.
-          </p>
-        ) : (
-          <p>
-            This is the first connection to {request.host}:{request.port}. Check that the fingerprint matches the
-            server's before trusting it.
-          </p>
-        )}
-        <dl className="fingerprints">
-          {changed && (
-            <>
-              <dt>Trusted</dt>
-              {request.knownFingerprints.map((fp) => (
-                <dd key={fp}>
-                  <code>{fp}</code>
-                </dd>
-              ))}
-            </>
-          )}
-          <dt>{changed ? "Presented" : "Fingerprint"}</dt>
-          <dd>
-            <code>
-              {request.algorithm} {request.fingerprint}
-            </code>
-          </dd>
-        </dl>
-        {changed && (
-          <label className="check">
-            <input type="checkbox" checked={verified} onChange={(e) => setVerified(e.target.checked)} />I have
-            verified the new fingerprint with the server's administrator
-          </label>
-        )}
-        <div className="editor-foot">
-          {changed ? (
-            <>
-              <button type="button" className="primary" autoFocus onClick={() => onAnswer(false)}>
-                Cancel
-              </button>
-              <button type="button" className="danger" disabled={!verified} onClick={() => onAnswer(true)}>
-                Replace key and connect
-              </button>
-            </>
-          ) : (
-            <>
-              <button type="button" onClick={() => onAnswer(false)}>
-                Cancel
-              </button>
-              <button type="button" className="primary" onClick={() => onAnswer(true)}>
-                Trust and connect
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function SecretDialog(props: {
-  kind: SecretKind;
-  message: string | null;
-  onSubmit: (secret: string) => void;
-  onCancel: () => void;
-}) {
-  // Lives only while the dialog is open; cleared before it is sent.
-  const [value, setValue] = useState("");
-  const label = props.kind === "password" ? "Password" : "Key passphrase";
-
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    const secret = value;
-    setValue("");
-    props.onSubmit(secret);
-  }
-
-  return (
-    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="secret-title">
-      <form className="dialog" onSubmit={submit} autoComplete="off">
-        <h3 id="secret-title">{label}</h3>
-        {props.message && <p className="muted">{props.message}</p>}
-        <input
-          type="password"
-          aria-label={label}
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          autoFocus
-        />
-        <p className="hint">Used for this connection only; it is not saved.</p>
-        <div className="editor-foot">
-          <button type="button" onClick={props.onCancel}>
-            Cancel
-          </button>
-          <button type="submit" className="primary">
-            Connect
-          </button>
-        </div>
-      </form>
-    </div>
-  );
-}

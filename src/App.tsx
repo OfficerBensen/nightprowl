@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ConnectionEditor } from "./components/ConnectionEditor";
 import { FolderEditor } from "./components/FolderEditor";
 import { KnownHostsDialog } from "./components/KnownHostsDialog";
+import { RdpTab } from "./components/RdpTab";
 import { Sidebar, type Selection } from "./components/Sidebar";
 import { TerminalTab } from "./components/TerminalTab";
 import { errorMessage, ipc, type Connection, type Folder, type SessionState } from "./lib/ipc";
@@ -74,7 +75,7 @@ export default function App() {
         : null;
 
   function connect(c: Connection) {
-    if (c.protocol !== "ssh" && c.protocol !== "sftp") {
+    if (c.protocol === "vnc") {
       setStatus({ text: `${c.protocol.toUpperCase()} sessions are not available yet.`, error: true });
       return;
     }
@@ -205,15 +206,20 @@ export default function App() {
             </button>
           </div>
         )}
-        {tabs.map((t) => (
-          <TerminalTab
-            key={t.tabId}
-            connection={connections.find((c) => c.id === t.connection.id) ?? t.connection}
-            active={activeTab === t.tabId}
-            onState={(state) => setTabState(t.tabId, state)}
-            onClose={() => closeTab(t.tabId)}
-          />
-        ))}
+        {tabs.map((t) => {
+          const props = {
+            connection: connections.find((c) => c.id === t.connection.id) ?? t.connection,
+            active: activeTab === t.tabId,
+            onState: (state: SessionState) => setTabState(t.tabId, state),
+            onClose: () => closeTab(t.tabId),
+          };
+          // The tab's own protocol decides the view, even if the saved connection is edited later.
+          return t.connection.protocol === "rdp" ? (
+            <RdpTab key={t.tabId} {...props} />
+          ) : (
+            <TerminalTab key={t.tabId} {...props} />
+          );
+        })}
         <section className="pane" hidden={activeTab !== null}>
           {pane.kind === "connection" && (pane.id === null || editing) ? (
             <ConnectionEditor

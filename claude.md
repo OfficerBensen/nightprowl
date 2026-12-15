@@ -99,6 +99,8 @@ Show the negotiated algorithms in the session tab's info panel.
 \- A SessionManager holds sessions in a map keyed by UUID. Each session runs in its own tokio task.
 
 \- Terminal output goes to the frontend as Tauri events (session:{id}:data); input, resize and close are Tauri commands.
+- RDP frames go to the frontend over a Tauri Channel as raw bytes (see rdp/frames.rs), not as JSON events; status and certificate prompts use the session:{id}:* events.
+- RDP server certificates: OS-trusted ones are accepted, others are pinned on first connect (like host keys); trust is decided before CredSSP sends credentials.
 
 \- SFTP operations run on a separate SSH channel so transfers never block the terminal.
 

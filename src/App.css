@@ -169,6 +169,16 @@ label.check input { width: auto; margin-top: 2px; }
 .terminal-wrap { position: relative; flex: 1; min-height: 0; background: #0b0d11; }
 .terminal-host { position: absolute; inset: 6px 4px 4px 8px; }
 
+/* RDP: the canvas keeps the remote desktop's pixel size and is scaled down (never up) to fit. */
+.rdp-viewport {
+  position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: #0b0d11;
+  display: grid; place-items: center;
+}
+.rdp-canvas { max-width: 100%; max-height: 100%; outline: none; image-rendering: auto; touch-action: none; }
+.rdp-canvas[hidden] { display: none; }
+.rdp-message { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.rdp-message p { max-width: 60ch; text-align: center; }
+
 .overlay { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(5 7 10 / .72); z-index: 10; }
 /* Covers the whole window (for dialogs raised from a scrolling pane). */
 .overlay-window { position: fixed; z-index: 20; }
