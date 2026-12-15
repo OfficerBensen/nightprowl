@@ -257,6 +257,14 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
           {connection.username ? `${connection.username}@` : ""}
           {connection.host}:{connection.port}
         </span>
+        {connection.cryptoProfile === "legacy" && (
+          <span
+            className="badge badge-warn"
+            title="This connection uses the Legacy crypto profile, which allows weak algorithms"
+          >
+            Legacy
+          </span>
+        )}
         <span className="muted">
           {status.state === "error"
             ? status.error.message
@@ -282,22 +290,33 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
         )}
       </div>
 
+      {algorithms && algorithms.legacy.length > 0 && (
+        <p className="session-warning" role="alert">
+          Weak algorithms in use: {algorithms.legacy.join(", ")}. The server does not support the Modern profile.
+        </p>
+      )}
+
       {showInfo && algorithms && (
         <dl className="session-info">
+          <dt>Profile</dt>
+          <dd>{PROFILE_NAMES[algorithms.profile]}</dd>
           <dt>Key exchange</dt>
           <dd>
             {algorithms.kex}
             {algorithms.strictKex ? " (strict KEX)" : <span className="warn-text"> (strict KEX not supported by server)</span>}
           </dd>
           <dt>Host key</dt>
-          <dd>{algorithms.hostKey}</dd>
+          <dd>
+            {algorithms.hostKey}
+            {algorithms.hostKeyFingerprint && <> {algorithms.hostKeyFingerprint}</>}
+          </dd>
           <dt>Cipher</dt>
           <dd>
             {algorithms.cipherClientToServer === algorithms.cipherServerToClient
               ? algorithms.cipherClientToServer
               : `${algorithms.cipherClientToServer} / ${algorithms.cipherServerToClient}`}
           </dd>
-          {algorithms.cipherClientToServer.endsWith("-ctr") && (
+          {!AEAD.has(algorithms.cipherClientToServer) && (
             <>
               <dt>MAC</dt>
               <dd>{algorithms.macClientToServer}</dd>
@@ -310,7 +329,9 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
         <div className="terminal-wrap">
           <div className="terminal-host" ref={hostRef} />
 
-          {hostKey && <HostKeyDialog request={hostKey} onAnswer={answerHostKey} />}
+          {hostKey && (
+            <HostKeyDialog key={`${hostKey.status}:${hostKey.fingerprint}`} request={hostKey} onAnswer={answerHostKey} />
+          )}
           {secretPrompt && (
             <SecretDialog
               kind={secretPrompt.kind}
@@ -329,8 +350,19 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
   );
 }
 
+const PROFILE_NAMES: Record<NegotiatedAlgorithms["profile"], string> = {
+  modern: "Modern",
+  fips: "FIPS",
+  legacy: "Legacy",
+};
+
+/** Ciphers with built-in integrity; the MAC is shown only for the others. */
+const AEAD = new Set(["chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes128-gcm@openssh.com"]);
+
 function HostKeyDialog({ request, onAnswer }: { request: HostKeyRequest; onAnswer: (accept: boolean) => void }) {
   const changed = request.status === "changed";
+  // A changed key needs an explicit acknowledgement before it can replace the trusted one.
+  const [verified, setVerified] = useState(false);
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="hostkey-title">
       <div className={`dialog ${changed ? "dialog-danger" : ""}`}>
@@ -365,13 +397,19 @@ function HostKeyDialog({ request, onAnswer }: { request: HostKeyRequest; onAnswe
             </code>
           </dd>
         </dl>
+        {changed && (
+          <label className="check">
+            <input type="checkbox" checked={verified} onChange={(e) => setVerified(e.target.checked)} />I have
+            verified the new fingerprint with the server's administrator
+          </label>
+        )}
         <div className="editor-foot">
           {changed ? (
             <>
               <button type="button" className="primary" autoFocus onClick={() => onAnswer(false)}>
                 Cancel
               </button>
-              <button type="button" className="danger" onClick={() => onAnswer(true)}>
+              <button type="button" className="danger" disabled={!verified} onClick={() => onAnswer(true)}>
                 Replace key and connect
               </button>
             </>

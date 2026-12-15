@@ -14,6 +14,7 @@ interface Props {
   onNewFolder: () => void;
   onImport: () => void;
   onExport: () => void;
+  onKnownHosts: () => void;
 }
 
 function matches(c: Connection, q: string): boolean {
@@ -144,6 +145,9 @@ export function Sidebar(props: Props) {
         </button>
         <button type="button" onClick={props.onExport}>
           Export…
+        </button>
+        <button type="button" onClick={props.onKnownHosts}>
+          Known hosts…
         </button>
       </div>
     </aside>

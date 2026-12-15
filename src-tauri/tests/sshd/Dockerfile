@@ -3,6 +3,11 @@
 #   docker build -t nightprowl-sshd src-tauri/tests/sshd
 #   docker run --rm -d -p 127.0.0.1:2222:22 --name nightprowl-sshd nightprowl-sshd
 #   cd src-tauri && cargo test -- --ignored integration
+# The Legacy-profile test also needs a second container limited to old algorithms
+# (in Git Bash, prefix with MSYS_NO_PATHCONV=1):
+#   docker run --rm -d -p 127.0.0.1:2223:22 --name nightprowl-sshd-legacy nightprowl-sshd \
+#     /usr/sbin/sshd -D -e -o KexAlgorithms=diffie-hellman-group14-sha1 -o Ciphers=aes128-cbc \
+#     -o MACs=hmac-sha1 -o HostKeyAlgorithms=ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa
 # Test-only credentials: user "nightprowl", password "nightprowl". Never expose this port.
 FROM alpine:3.23
 RUN apk add --no-cache openssh-server openssh-sftp-server \

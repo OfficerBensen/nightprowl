@@ -201,3 +201,223 @@ async fn integration_rejected_host_key_fails() {
     assert!(wait_for(&capture, |c| c.states().iter().any(|s| s == "error")).await);
     assert_eq!(capture.last_status()["error"]["kind"], "host_key_rejected");
 }
+
+/// Opens a session and answers any host-key prompt with `accept`. Returns the capture
+/// once the session is connected, failed or closed.
+async fn open_once(
+    manager: &Arc<SessionManager>,
+    db: &Arc<Db>,
+    profile: CryptoProfile,
+    accept: bool,
+) -> (Uuid, Arc<Capture>) {
+    let capture = Arc::new(Capture::default());
+    let id = Uuid::new_v4();
+    manager
+        .open_ssh(
+            capture.clone(),
+            db.clone(),
+            OpenParams {
+                id,
+                connection: connection(profile),
+                secret: Some(Zeroizing::new("nightprowl".into())),
+                cols: 80,
+                rows: 24,
+            },
+        )
+        .unwrap();
+    let done = |c: &Capture| {
+        c.has(":hostkey")
+            || c.states()
+                .iter()
+                .any(|s| s == "connected" || s == "error" || s == "closed")
+    };
+    assert!(wait_for(&capture, done).await, "{:?}", capture.states());
+    if capture.has(":hostkey") {
+        manager.answer_host_key(id, accept).unwrap();
+        let settled = |c: &Capture| {
+            c.states()
+                .iter()
+                .any(|s| s == "connected" || s == "error" || s == "closed")
+        };
+        assert!(wait_for(&capture, settled).await, "{:?}", capture.states());
+    }
+    (id, capture)
+}
+
+fn connected_algorithms(capture: &Capture) -> serde_json::Value {
+    capture
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(n, v)| n.ends_with(":status") && v["state"] == "connected")
+        .map(|(_, v)| v["algorithms"].clone())
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the local OpenSSH container"]
+async fn integration_legacy_profile_still_negotiates_modern() {
+    let manager = Arc::new(SessionManager::default());
+    let db = Arc::new(Db::open_in_memory().unwrap());
+    let (id, capture) = open_once(&manager, &db, CryptoProfile::Legacy, true).await;
+    let a = connected_algorithms(&capture);
+    assert_eq!(a["profile"], "legacy", "{a}");
+    // A current OpenSSH picks from the Modern part of the Legacy lists.
+    assert_eq!(a["legacy"], serde_json::json!([]), "{a}");
+    assert_eq!(a["strictKex"], true);
+    assert!(
+        a["hostKeyFingerprint"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("SHA256:")
+    );
+    manager.close(id).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the local OpenSSH container"]
+async fn integration_trusted_key_type_is_preferred_across_profiles() {
+    let manager = Arc::new(SessionManager::default());
+    let db = Arc::new(Db::open_in_memory().unwrap());
+    // FIPS trusts the server's ECDSA key.
+    let (id, capture) = open_once(&manager, &db, CryptoProfile::Fips, true).await;
+    let fips_key = connected_algorithms(&capture)["hostKey"].clone();
+    assert!(fips_key.as_str().unwrap_or_default().starts_with("ecdsa-"));
+    manager.close(id).unwrap();
+
+    // Modern would normally get ssh-ed25519 (a different key, which looks changed);
+    // with ECDSA already trusted it is offered first and no prompt appears.
+    let (id, capture) = open_once(&manager, &db, CryptoProfile::Modern, false).await;
+    assert!(!capture.has(":hostkey"), "unexpected host key prompt");
+    assert_eq!(connected_algorithms(&capture)["hostKey"], fips_key);
+    manager.close(id).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the local OpenSSH container"]
+async fn integration_changed_key_is_refused_unless_confirmed() {
+    let manager = Arc::new(SessionManager::default());
+    let db = Arc::new(Db::open_in_memory().unwrap());
+    let port = connection(CryptoProfile::Modern).port;
+    // Pretend another ed25519 key was trusted earlier.
+    crate::db::known_hosts::trust(
+        &db,
+        "127.0.0.1",
+        port,
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOldOldOldOldOldOldOldOldOldOldOldOldOldOldO",
+        "SHA256:old",
+        false,
+    )
+    .unwrap();
+
+    let (_, capture) = open_once(&manager, &db, CryptoProfile::Modern, false).await;
+    let req = capture
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(n, _)| n.ends_with(":hostkey"))
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default();
+    assert_eq!(req["status"], "changed", "{req}");
+    assert_eq!(req["knownFingerprints"], serde_json::json!(["SHA256:old"]));
+    assert_eq!(capture.last_status()["error"]["kind"], "host_key_rejected");
+    // The old key is still the trusted one.
+    assert_eq!(
+        crate::db::known_hosts::list(&db).unwrap()[0].fingerprint,
+        "SHA256:old"
+    );
+
+    // Confirming replaces it.
+    let (id, capture) = open_once(&manager, &db, CryptoProfile::Modern, true).await;
+    assert!(capture.states().iter().any(|s| s == "connected"));
+    let all = crate::db::known_hosts::list(&db).unwrap();
+    assert_eq!(all.len(), 1);
+    assert_ne!(all[0].fingerprint, "SHA256:old");
+    manager.close(id).unwrap();
+}
+
+/// A second container restricted to old algorithms (see tests/sshd/Dockerfile).
+fn legacy_server(profile: CryptoProfile) -> Connection {
+    let port = std::env::var("NIGHTPROWL_TEST_LEGACY_SSH_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(2223);
+    Connection {
+        port,
+        ..connection(profile)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the legacy OpenSSH container"]
+async fn integration_legacy_server_needs_legacy_profile() {
+    let manager = Arc::new(SessionManager::default());
+    for profile in [CryptoProfile::Modern, CryptoProfile::Fips] {
+        let capture = Arc::new(Capture::default());
+        manager
+            .open_ssh(
+                capture.clone(),
+                Arc::new(Db::open_in_memory().unwrap()),
+                OpenParams {
+                    id: Uuid::new_v4(),
+                    connection: legacy_server(profile),
+                    secret: Some(Zeroizing::new("nightprowl".into())),
+                    cols: 80,
+                    rows: 24,
+                },
+            )
+            .unwrap();
+        assert!(wait_for(&capture, |c| c.states().iter().any(|s| s == "error")).await);
+        assert!(!capture.has(":hostkey"));
+        assert_eq!(
+            capture.last_status()["error"]["kind"],
+            "negotiation",
+            "{profile:?}: {}",
+            capture.last_status()
+        );
+    }
+
+    let capture = Arc::new(Capture::default());
+    let id = Uuid::new_v4();
+    manager
+        .open_ssh(
+            capture.clone(),
+            Arc::new(Db::open_in_memory().unwrap()),
+            OpenParams {
+                id,
+                connection: legacy_server(CryptoProfile::Legacy),
+                secret: Some(Zeroizing::new("nightprowl".into())),
+                cols: 80,
+                rows: 24,
+            },
+        )
+        .unwrap();
+    assert!(
+        wait_for(&capture, |c| c.has(":hostkey")).await,
+        "{}",
+        capture.last_status()
+    );
+    manager.answer_host_key(id, true).unwrap();
+    assert!(
+        wait_for(&capture, |c| c.states().iter().any(|s| s == "connected")).await,
+        "{}",
+        capture.last_status()
+    );
+    let a = connected_algorithms(&capture);
+    assert_eq!(a["profile"], "legacy");
+    assert_eq!(
+        a["legacy"],
+        serde_json::json!([
+            "diffie-hellman-group14-sha1",
+            "ssh-rsa",
+            "aes128-cbc",
+            "hmac-sha1"
+        ]),
+        "{a}"
+    );
+    manager.input(id, b"echo np-$((40+2))\n".to_vec()).unwrap();
+    assert!(wait_for(&capture, |c| c.output().contains("np-42")).await);
+    manager.close(id).unwrap();
+}

@@ -19,8 +19,8 @@ use tauri::Manager;
 use tracing_subscriber::EnvFilter;
 
 use commands::{
-    AppState, connections as conn_cmd, sessions as session_cmd, sftp as sftp_cmd,
-    transfer as transfer_cmd,
+    AppState, connections as conn_cmd, known_hosts as hosts_cmd, sessions as session_cmd,
+    sftp as sftp_cmd, transfer as transfer_cmd,
 };
 
 pub fn run() {
@@ -62,6 +62,8 @@ pub fn run() {
             session_cmd::session_resize,
             session_cmd::close_session,
             session_cmd::answer_host_key,
+            hosts_cmd::list_known_hosts,
+            hosts_cmd::remove_known_host,
             session_cmd::open_external_url,
             sftp_cmd::sftp_home,
             sftp_cmd::sftp_list,

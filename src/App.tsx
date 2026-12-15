@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ConnectionEditor } from "./components/ConnectionEditor";
 import { FolderEditor } from "./components/FolderEditor";
+import { KnownHostsDialog } from "./components/KnownHostsDialog";
 import { Sidebar, type Selection } from "./components/Sidebar";
 import { TerminalTab } from "./components/TerminalTab";
 import { errorMessage, ipc, type Connection, type Folder, type SessionState } from "./lib/ipc";
@@ -28,6 +29,7 @@ export default function App() {
   const [folders, setFolders] = useState<Folder[]>([]);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [pane, setPane] = useState<Pane>({ kind: "empty" });
+  const [showKnownHosts, setShowKnownHosts] = useState(false);
   // Bumped to remount an editor when the same item is reopened.
   const [paneKey, setPaneKey] = useState(0);
   const [status, setStatus] = useState<{ text: string; error: boolean } | null>(null);
@@ -136,7 +138,9 @@ export default function App() {
         onNewFolder={() => open({ kind: "folder", id: null, parentId: selectedFolderId() })}
         onImport={doImport}
         onExport={doExport}
+        onKnownHosts={() => setShowKnownHosts(true)}
       />
+      {showKnownHosts && <KnownHostsDialog onClose={() => setShowKnownHosts(false)} />}
       <main className="workspace">
         <div className="tabbar" role="tablist" aria-label="Sessions">
           <button

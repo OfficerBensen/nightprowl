@@ -301,7 +301,13 @@ async fn run_ssh(
         }
         rx
     });
-    let gate = Arc::new(HostKeyGate::new(db, conn.host.clone(), conn.port, ask));
+    let gate = Arc::new(HostKeyGate::new(
+        db,
+        conn.host.clone(),
+        conn.port,
+        conn.crypto_profile,
+        ask,
+    ));
 
     // The user may close the tab while we connect; watch for that.
     let connect =
@@ -352,8 +358,12 @@ async fn run_ssh(
             cipher = %a.cipher_client_to_server,
             mac = %a.mac_client_to_server,
             strict_kex = a.strict_kex,
+            profile = a.profile.as_str(),
             "ssh connected"
         );
+        if !a.legacy.is_empty() {
+            tracing::warn!(session = %id, legacy = ?a.legacy, "legacy algorithms negotiated");
+        }
     }
     let client::Connected { handle, algorithms } = connected;
     let handle = Arc::new(handle);

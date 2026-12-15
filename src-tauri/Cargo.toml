@@ -26,7 +26,10 @@ keyring = "4.2"
 uuid = { version = "1.29", features = ["v4", "serde"] }
 zeroize = { version = "1.9", features = ["serde"] }
 tauri-plugin-dialog = "2.9"
-russh = { version = "0.66.1", default-features = false, features = ["aws-lc-rs", "kex-mlkem", "kex-ecdh", "cipher-aes-gcm", "cipher-aes-ctr", "key-ecdsa", "key-rsa", "key-encryption"] }
+# kex-mlkem-nistp: mlkem1024nistp384-sha384 for the FIPS profile.
+# kex-dh, hash-sha1, cipher-aes-cbc, cipher-3des: the opt-in Legacy profile only
+# (finite-field DH, SHA-1 MACs/KEX and ssh-rsa, CBC ciphers); never offered otherwise.
+russh = { version = "0.66.1", default-features = false, features = ["aws-lc-rs", "kex-mlkem", "kex-mlkem-nistp", "kex-ecdh", "kex-dh", "hash-sha1", "cipher-aes-gcm", "cipher-aes-ctr", "cipher-aes-cbc", "cipher-3des", "key-ecdsa", "key-rsa", "key-encryption"] }
 tokio = { version = "1", features = ["sync", "time", "macros", "net", "fs", "io-util"] }
 # SFTP client on a russh channel (same SSH connection as the terminal).
 russh-sftp = "4.0"

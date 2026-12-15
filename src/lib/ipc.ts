@@ -98,6 +98,22 @@ export interface NegotiatedAlgorithms {
   macClientToServer: string;
   macServerToClient: string;
   strictKex: boolean;
+  /** The profile the connection offered. */
+  profile: CryptoProfile;
+  /** SHA-256 fingerprint of the server's host key. */
+  hostKeyFingerprint: string | null;
+  /** Negotiated algorithms outside the Modern and FIPS profiles (only possible with Legacy). */
+  legacy: string[];
+}
+
+/** Mirrors `db::known_hosts::KnownHost`. */
+export interface KnownHost {
+  host: string;
+  port: number;
+  keyType: string;
+  fingerprint: string;
+  /** Unix seconds. */
+  addedAt: number;
 }
 
 /** Mirrors `ssh::client::SessionError`. */
@@ -227,6 +243,9 @@ export const ipc = {
     invoke<null>("session_resize", { sessionId, cols, rows }),
   closeSession: (sessionId: string) => invoke<null>("close_session", { sessionId }),
   answerHostKey: (sessionId: string, accept: boolean) => invoke<null>("answer_host_key", { sessionId, accept }),
+  listKnownHosts: () => invoke<KnownHost[]>("list_known_hosts"),
+  removeKnownHost: (host: string, port: number, fingerprint: string) =>
+    invoke<null>("remove_known_host", { host, port, fingerprint }),
   openExternalUrl: (url: string) => invoke<null>("open_external_url", { url }),
 
   /** Opens the session's SFTP channel if needed; resolves to the login folder. */

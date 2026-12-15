@@ -23,6 +23,8 @@
     "allow-session-resize",
     "allow-close-session",
     "allow-answer-host-key",
+    "allow-list-known-hosts",
+    "allow-remove-known-host",
     "allow-open-external-url",
     "allow-sftp-home",
     "allow-sftp-list",

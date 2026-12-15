@@ -104,6 +104,26 @@ textarea { resize: vertical; }
   padding: 8px 10px; margin: 0;
 }
 p.error { margin: 0; }
+label.check { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; }
+label.check input { width: auto; margin-top: 2px; }
+.badge {
+  font-size: 11px; text-transform: uppercase; letter-spacing: .04em; border-radius: 3px; padding: 0 5px;
+  border: 1px solid var(--border);
+}
+.badge-warn { color: var(--warn); border-color: #5c4a22; background: #2a2416; }
+.session-warning {
+  margin: 0; padding: 5px 10px; font-size: 13px; color: var(--warn); background: #2a2416;
+  border-bottom: 1px solid #5c4a22;
+}
+
+/* Known hosts manager */
+.known-hosts { width: min(760px, calc(100% - 32px)); max-height: calc(100% - 64px); }
+.known-hosts-list { overflow: auto; min-height: 0; }
+.known-hosts table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.known-hosts th { text-align: left; color: var(--muted); font-weight: normal; padding: 4px 8px; }
+.known-hosts td { padding: 4px 8px; border-top: 1px solid var(--border); vertical-align: middle; }
+.known-hosts td:not(:nth-child(3)), .known-hosts th { white-space: nowrap; }
+.known-hosts td code { font-family: "Cascadia Mono", Consolas, Menlo, monospace; font-size: 12px; word-break: break-all; }
 
 /* Session tabs */
 .tabbar { display: flex; align-items: stretch; gap: 2px; padding: 0 6px; overflow-x: auto; flex-shrink: 0; }

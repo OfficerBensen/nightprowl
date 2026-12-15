@@ -1,6 +1,7 @@
 //! Tauri command handlers. Every command returns `AppResult<T>`.
 
 pub mod connections;
+pub mod known_hosts;
 pub mod sessions;
 pub mod sftp;
 pub mod transfer;

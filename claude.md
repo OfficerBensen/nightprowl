@@ -130,7 +130,7 @@ Show the negotiated algorithms in the session tab's info panel.
 
 \- \[x] Phase 3 — SFTP file transfer
 
-\- \[ ] Phase 4 — crypto profiles + host keys hardening
+\- \[x] Phase 4 — crypto profiles + host keys hardening
 
 \- \[ ] Phase 5 — RDP
 

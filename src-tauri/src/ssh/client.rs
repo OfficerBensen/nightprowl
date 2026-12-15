@@ -16,7 +16,7 @@ use zeroize::Zeroizing;
 use super::profile;
 use crate::db::Db;
 use crate::db::known_hosts::{self, HostKeyStatus};
-use crate::db::models::{AuthMethod, Connection};
+use crate::db::models::{AuthMethod, Connection, CryptoProfile};
 
 const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Covers the whole handshake, including the time the user takes to answer a host-key
@@ -54,11 +54,17 @@ pub struct NegotiatedAlgorithms {
     pub mac_client_to_server: String,
     pub mac_server_to_client: String,
     pub strict_kex: bool,
+    /// The profile the connection offered.
+    pub profile: CryptoProfile,
+    /// SHA-256 fingerprint of the host key the server presented.
+    pub host_key_fingerprint: Option<String>,
+    /// Negotiated algorithms outside the Modern and FIPS profiles (Legacy only).
+    pub legacy: Vec<String>,
 }
 
-impl From<&Names> for NegotiatedAlgorithms {
-    fn from(n: &Names) -> Self {
-        NegotiatedAlgorithms {
+impl NegotiatedAlgorithms {
+    fn from_names(n: &Names, profile: CryptoProfile) -> Self {
+        let mut a = NegotiatedAlgorithms {
             kex: n.kex.as_ref().to_owned(),
             host_key: n.key.to_string(),
             cipher_client_to_server: n.client_cipher.as_ref().to_owned(),
@@ -66,7 +72,34 @@ impl From<&Names> for NegotiatedAlgorithms {
             mac_client_to_server: n.client_mac.as_ref().to_owned(),
             mac_server_to_client: n.server_mac.as_ref().to_owned(),
             strict_kex: n.strict_kex(),
+            profile,
+            host_key_fingerprint: None,
+            legacy: Vec::new(),
+        };
+        a.legacy = a.legacy_names();
+        a
+    }
+
+    /// Every negotiated name that only the Legacy profile offers. MACs count only
+    /// when a non-AEAD cipher uses them.
+    fn legacy_names(&self) -> Vec<String> {
+        let mut names = vec![self.kex.as_str(), self.host_key.as_str()];
+        for (cipher, mac) in [
+            (&self.cipher_client_to_server, &self.mac_client_to_server),
+            (&self.cipher_server_to_client, &self.mac_server_to_client),
+        ] {
+            names.push(cipher);
+            if !profile::is_aead(cipher) {
+                names.push(mac);
+            }
         }
+        let mut out: Vec<String> = Vec::new();
+        for n in names {
+            if !profile::is_modern_or_fips(n) && !out.iter().any(|o| o == n) {
+                out.push(n.to_owned());
+            }
+        }
+        out
     }
 }
 
@@ -90,22 +123,37 @@ pub struct HostKeyGate {
     pub db: Arc<Db>,
     pub host: String,
     pub port: u16,
+    pub profile: CryptoProfile,
     /// Shows the prompt; the receiver yields the user's answer. A dropped sender means
     /// "reject".
     pub ask: Box<AskFn>,
     /// Set when the key was rejected, to explain the handshake failure.
     rejection: Mutex<Option<SessionError>>,
+    /// Fingerprint of the key the server presented, for the info panel.
+    presented: Mutex<Option<String>>,
 }
 
 impl HostKeyGate {
-    pub fn new(db: Arc<Db>, host: String, port: u16, ask: Box<AskFn>) -> Self {
+    pub fn new(
+        db: Arc<Db>,
+        host: String,
+        port: u16,
+        profile: CryptoProfile,
+        ask: Box<AskFn>,
+    ) -> Self {
         HostKeyGate {
             db,
             host,
             port,
+            profile,
             ask,
             rejection: Mutex::new(None),
+            presented: Mutex::new(None),
         }
+    }
+
+    fn presented_fingerprint(&self) -> Option<String> {
+        self.presented.lock().ok().and_then(|s| s.clone())
     }
 
     fn reject(&self, err: SessionError) -> bool {
@@ -128,6 +176,22 @@ impl HostKeyGate {
             ));
         };
         let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
+        if let Ok(mut slot) = self.presented.lock() {
+            *slot = Some(fingerprint.clone());
+        }
+        // Checked before the trust store so a weak key is never offered for trust.
+        if let Some(rsa) = key.key_data().rsa() {
+            let bits = rsa.key_size();
+            let min = profile::min_rsa_bits(self.profile);
+            if bits < min {
+                return self.reject(SessionError::new(
+                    "host_key_rejected",
+                    format!(
+                        "the server's RSA host key is {bits} bits; at least {min} bits are required"
+                    ),
+                ));
+            }
+        }
         let status = match known_hosts::check(&self.db, &self.host, self.port, &line) {
             Ok(s) => s,
             Err(e) => {
@@ -184,6 +248,7 @@ impl HostKeyGate {
 /// russh callbacks for one connection.
 pub struct ClientHandler {
     gate: Arc<HostKeyGate>,
+    profile: CryptoProfile,
     algorithms: Arc<Mutex<Option<NegotiatedAlgorithms>>>,
 }
 
@@ -211,7 +276,7 @@ impl client::Handler for ClientHandler {
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
         if let Ok(mut slot) = self.algorithms.lock() {
-            *slot = Some(NegotiatedAlgorithms::from(names));
+            *slot = Some(NegotiatedAlgorithms::from_names(names, self.profile));
         }
         Ok(())
     }
@@ -229,8 +294,14 @@ fn network_error(e: impl std::fmt::Display) -> SessionError {
 /// Opens TCP, runs the key exchange (with host-key verification) and returns the
 /// unauthenticated handle.
 pub async fn connect(conn: &Connection, gate: Arc<HostKeyGate>) -> Result<Connected, SessionError> {
-    let preferred = profile::preferred(conn.crypto_profile)
-        .map_err(|e| SessionError::new("unsupported", e.to_string()))?;
+    let known_types =
+        known_hosts::known_key_types(&gate.db, &conn.host, conn.port).map_err(|e| {
+            SessionError::new(
+                "host_key_rejected",
+                format!("could not read known hosts: {e}"),
+            )
+        })?;
+    let preferred = profile::preferred(conn.crypto_profile, &known_types);
     let config = Arc::new(client::Config {
         preferred,
         keepalive_interval: Some(Duration::from_secs(30)),
@@ -261,6 +332,7 @@ pub async fn connect(conn: &Connection, gate: Arc<HostKeyGate>) -> Result<Connec
     let algorithms = Arc::new(Mutex::new(None));
     let handler = ClientHandler {
         gate: gate.clone(),
+        profile: conn.crypto_profile,
         algorithms: algorithms.clone(),
     };
     let handle = match tokio::time::timeout(
@@ -283,7 +355,10 @@ pub async fn connect(conn: &Connection, gate: Arc<HostKeyGate>) -> Result<Connec
         }
         Err(_) => return Err(network_error("timed out during the SSH handshake")),
     };
-    let algorithms = algorithms.lock().ok().and_then(|a| a.clone());
+    let algorithms = algorithms.lock().ok().and_then(|a| a.clone()).map(|mut a| {
+        a.host_key_fingerprint = gate.presented_fingerprint();
+        a
+    });
     Ok(Connected { handle, algorithms })
 }
 
@@ -306,16 +381,36 @@ fn check(result: russh::client::AuthResult, what: &str) -> Result<(), SessionErr
     }
 }
 
-/// RSA signatures always use SHA-2: SHA-1 (`ssh-rsa`) is not in any modern profile.
-async fn rsa_hash(handle: &Handle<ClientHandler>) -> Result<Option<HashAlg>, SessionError> {
-    match handle.best_supported_rsa_hash().await {
-        Ok(Some(Some(h))) => Ok(Some(h)),
-        Ok(Some(None)) => Err(SessionError::new(
+/// The hash for RSA user-key signatures. SHA-2 always, except that the Legacy profile
+/// falls back to SHA-1 (`ssh-rsa`) for servers that accept nothing else.
+async fn rsa_hash(
+    handle: &Handle<ClientHandler>,
+    profile: CryptoProfile,
+) -> Result<Option<HashAlg>, SessionError> {
+    rsa_hash_for(
+        handle.best_supported_rsa_hash().await.ok().flatten(),
+        profile,
+    )
+}
+
+/// `server` is what the server's `server-sig-algs` allows: `None` when it sent no such
+/// extension, `Some(None)` when it accepts only SHA-1.
+fn rsa_hash_for(
+    server: Option<Option<HashAlg>>,
+    profile: CryptoProfile,
+) -> Result<Option<HashAlg>, SessionError> {
+    let legacy = profile == CryptoProfile::Legacy;
+    match server {
+        Some(Some(h)) => Ok(Some(h)),
+        Some(None) if legacy => Ok(None),
+        Some(None) => Err(SessionError::new(
             "negotiation",
             "the server only accepts SHA-1 RSA signatures (ssh-rsa); use the Legacy profile",
         )),
-        // No server-sig-algs extension: try SHA-256, which every OpenSSH >= 7.2 accepts.
-        Ok(None) | Err(_) => Ok(Some(HashAlg::Sha256)),
+        // No server-sig-algs: servers that old (OpenSSH < 7.2) only know ssh-rsa.
+        None if legacy => Ok(None),
+        // Otherwise try SHA-256, which every OpenSSH >= 7.2 accepts.
+        None => Ok(Some(HashAlg::Sha256)),
     }
 }
 
@@ -380,7 +475,7 @@ pub async fn authenticate(
                 }
             };
             let hash = if key.algorithm().is_rsa() {
-                rsa_hash(handle).await?
+                rsa_hash(handle, conn.crypto_profile).await?
             } else {
                 None
             };
@@ -390,7 +485,7 @@ pub async fn authenticate(
                 .map_err(network_error)?;
             check(result, "the private key")
         }
-        AuthMethod::Agent => authenticate_agent(handle, user).await,
+        AuthMethod::Agent => authenticate_agent(handle, user, conn.crypto_profile).await,
         AuthMethod::SmartCard => Err(SessionError::new(
             "unsupported",
             "smart-card login is not supported yet",
@@ -406,6 +501,7 @@ pub async fn authenticate(
 async fn authenticate_agent(
     handle: &mut Handle<ClientHandler>,
     user: &str,
+    profile: CryptoProfile,
 ) -> Result<(), SessionError> {
     let agent = AgentClient::connect_env().await.map_err(|e| {
         SessionError::new(
@@ -413,20 +509,21 @@ async fn authenticate_agent(
             format!("no SSH agent is reachable (SSH_AUTH_SOCK): {e}"),
         )
     })?;
-    with_agent(handle, user, agent).await
+    with_agent(handle, user, profile, agent).await
 }
 
 #[cfg(windows)]
 async fn authenticate_agent(
     handle: &mut Handle<ClientHandler>,
     user: &str,
+    profile: CryptoProfile,
 ) -> Result<(), SessionError> {
     // The Windows OpenSSH agent service first, then Pageant.
     if let Ok(agent) = AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent").await {
-        return with_agent(handle, user, agent).await;
+        return with_agent(handle, user, profile, agent).await;
     }
     match AgentClient::connect_pageant().await {
-        Ok(agent) => with_agent(handle, user, agent).await,
+        Ok(agent) => with_agent(handle, user, profile, agent).await,
         Err(_) => Err(SessionError::new(
             "agent_unavailable",
             "no SSH agent is running (Windows OpenSSH agent or Pageant)",
@@ -437,6 +534,7 @@ async fn authenticate_agent(
 async fn with_agent<S>(
     handle: &mut Handle<ClientHandler>,
     user: &str,
+    profile: CryptoProfile,
     mut agent: AgentClient<S>,
 ) -> Result<(), SessionError>
 where
@@ -461,7 +559,7 @@ where
     let mut last = None;
     for key in keys.into_iter().take(MAX_AGENT_KEYS) {
         let hash = if key.algorithm().is_rsa() {
-            rsa_hash(handle).await?
+            rsa_hash(handle, profile).await?
         } else {
             None
         };
@@ -487,4 +585,78 @@ where
         }
     }
     Err(last.unwrap_or_else(|| SessionError::new("auth_failed", "agent authentication failed")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn negotiated(kex: &str, key: &str, cipher: &str, mac: &str) -> NegotiatedAlgorithms {
+        let mut a = NegotiatedAlgorithms {
+            kex: kex.into(),
+            host_key: key.into(),
+            cipher_client_to_server: cipher.into(),
+            cipher_server_to_client: cipher.into(),
+            mac_client_to_server: mac.into(),
+            mac_server_to_client: mac.into(),
+            strict_kex: true,
+            profile: CryptoProfile::Legacy,
+            host_key_fingerprint: None,
+            legacy: Vec::new(),
+        };
+        a.legacy = a.legacy_names();
+        a
+    }
+
+    #[test]
+    fn modern_negotiation_has_no_legacy_names() {
+        let a = negotiated(
+            "curve25519-sha256",
+            "ssh-ed25519",
+            "chacha20-poly1305@openssh.com",
+            // russh reports some MAC even for AEAD ciphers; it is not used.
+            "hmac-sha1",
+        );
+        assert!(a.legacy.is_empty(), "{:?}", a.legacy);
+    }
+
+    #[test]
+    fn legacy_negotiation_lists_each_weak_name_once() {
+        let a = negotiated(
+            "diffie-hellman-group14-sha1",
+            "ssh-rsa",
+            "aes128-cbc",
+            "hmac-sha1",
+        );
+        assert_eq!(
+            a.legacy,
+            [
+                "diffie-hellman-group14-sha1",
+                "ssh-rsa",
+                "aes128-cbc",
+                "hmac-sha1"
+            ]
+        );
+        let a = negotiated(
+            "curve25519-sha256",
+            "ssh-ed25519",
+            "aes256-ctr",
+            "hmac-sha2-256-etm@openssh.com",
+        );
+        assert!(a.legacy.is_empty());
+    }
+
+    #[test]
+    fn sha1_rsa_signatures_only_in_legacy() {
+        let modern = CryptoProfile::Modern;
+        let legacy = CryptoProfile::Legacy;
+        assert!(rsa_hash_for(Some(None), modern).is_err());
+        assert_eq!(rsa_hash_for(Some(None), legacy).ok(), Some(None));
+        assert_eq!(rsa_hash_for(None, modern).ok(), Some(Some(HashAlg::Sha256)));
+        assert_eq!(rsa_hash_for(None, legacy).ok(), Some(None));
+        assert_eq!(
+            rsa_hash_for(Some(Some(HashAlg::Sha512)), legacy).ok(),
+            Some(Some(HashAlg::Sha512))
+        );
+    }
 }

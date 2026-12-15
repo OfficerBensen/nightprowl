@@ -363,7 +363,9 @@ export function ConnectionEditor(props: Props) {
 
         {isSsh(form.protocol) && form.cryptoProfile === "legacy" && (
           <p className="warning span-2" role="alert">
-            Legacy enables CBC ciphers, SHA-1 and ssh-rsa. Use it only for old devices that cannot do better.
+            Legacy also allows CBC ciphers, SHA-1 key exchange and MACs, ssh-rsa and 1024-bit RSA host keys. Modern
+            algorithms are still preferred, but a server can choose the weak ones. Use it only for old devices that
+            cannot do better.
           </p>
         )}
 

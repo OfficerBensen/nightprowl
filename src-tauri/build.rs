@@ -17,6 +17,8 @@ const COMMANDS: &[&str] = &[
     "session_resize",
     "close_session",
     "answer_host_key",
+    "list_known_hosts",
+    "remove_known_host",
     "open_external_url",
     "sftp_home",
     "sftp_list",
