@@ -207,6 +207,7 @@ export default function App() {
             connection={connections.find((c) => c.id === t.connection.id) ?? t.connection}
             active={activeTab === t.tabId}
             onState={(state) => setTabState(t.tabId, state)}
+            onClose={() => closeTab(t.tabId)}
           />
         ))}
         <section className="pane" hidden={activeTab !== null}>

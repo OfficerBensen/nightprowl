@@ -19,6 +19,8 @@ interface Props {
   connection: Connection;
   active: boolean;
   onState: (state: SessionState) => void;
+  /** Closes this tab (Enter after the session has ended). */
+  onClose: () => void;
 }
 
 type SecretKind = "password" | "passphrase";
@@ -34,16 +36,19 @@ const STATE_TEXT: Record<SessionState, string> = {
 
 /** One SSH terminal, with an optional SFTP files panel beside it. Keeps its xterm instance while hidden so the
  * scrollback survives tab switches. */
-export function TerminalTab({ connection, active, onState }: Props) {
+export function TerminalTab({ connection, active, onState, onClose }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const sessionRef = useRef<{ id: string; unlisten: () => void } | null>(null);
   const connectedRef = useRef(false);
+  /** True once the session has closed or failed: R reconnects, Enter closes the tab. */
+  const endedRef = useRef(false);
   /** Bumped whenever a session is torn down, so an in-flight connect knows it is stale. */
   const genRef = useRef(0);
   const connRef = useRef(connection);
   const onStateRef = useRef(onState);
+  const onCloseRef = useRef(onClose);
 
   const [status, setStatus] = useState<SessionStatus>({ state: "connecting" });
   const [algorithms, setAlgorithms] = useState<NegotiatedAlgorithms | null>(null);
@@ -57,6 +62,7 @@ export function TerminalTab({ connection, active, onState }: Props) {
   useEffect(() => {
     connRef.current = connection;
     onStateRef.current = onState;
+    onCloseRef.current = onClose;
   });
 
   const endSession = useCallback(() => {
@@ -74,6 +80,7 @@ export function TerminalTab({ connection, active, onState }: Props) {
     setStatus(s);
     onStateRef.current(s.state);
     connectedRef.current = s.state === "connected";
+    endedRef.current = s.state === "closed" || s.state === "error";
     setSessionId(s.state === "connected" ? (sessionRef.current?.id ?? null) : null);
     if (s.state !== "hostKey") setHostKey(null);
     if (s.state === "connected") {
@@ -96,7 +103,10 @@ export function TerminalTab({ connection, active, onState }: Props) {
         });
     }
     if (s.state === "closed" || s.state === "error") {
-      termRef.current?.write(`\r\n\x1b[90m[${s.state === "closed" ? "disconnected" : "connection failed"}]\x1b[0m\r\n`);
+      termRef.current?.write(
+        `\r\n\x1b[90m[${s.state === "closed" ? "disconnected" : "connection failed"}] ` +
+          `Press R to reconnect or Enter to close this tab.\x1b[0m\r\n`,
+      );
     }
   }, []);
 
@@ -175,7 +185,17 @@ export function TerminalTab({ connection, active, onState }: Props) {
 
     const dataSub = term.onData((data) => {
       const s = sessionRef.current;
-      if (s && connectedRef.current) void ipc.sessionInput(s.id, data).catch(() => undefined);
+      if (s && connectedRef.current) {
+        void ipc.sessionInput(s.id, data).catch(() => undefined);
+      } else if (endedRef.current) {
+        if (data === "r" || data === "R") {
+          endedRef.current = false;
+          void connect(null);
+        } else if (data === "\r") {
+          endedRef.current = false;
+          onCloseRef.current();
+        }
+      }
     });
     const resizeSub = term.onResize(({ cols, rows }) => {
       const s = sessionRef.current;
