@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import {
   AUTH_METHODS,
   DEFAULT_PORTS,
@@ -20,7 +20,7 @@ interface Props {
   connection: Connection | null;
   folders: Folder[];
   defaultFolderId: string | null;
-  onSaved: (c: Connection) => void;
+  onSaved: (c: Connection) => void | Promise<void>;
   onDeleted: () => void;
   onDuplicated: (c: Connection) => void;
   onConnect: (c: Connection) => void;
@@ -63,6 +63,30 @@ function toInput(c: Connection | null, folderId: string | null): ConnectionInput
 
 const isSsh = (p: Protocol) => p === "ssh" || p === "sftp";
 
+const parseTags = (text: string) =>
+  text
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+/** Whether the form differs from the saved connection (fields, tags or a pending secret change). */
+function isDirty(
+  saved: Connection,
+  form: ConnectionInput,
+  tagText: string,
+  secret: string,
+  secretMode: "keep" | "set" | "clear",
+): boolean {
+  const base = toInput(saved, null);
+  const fields: (keyof ConnectionInput)[] = [
+    "name", "protocol", "host", "port", "username", "authMethod", "folderId", "notes", "cryptoProfile",
+  ];
+  if (fields.some((k) => form[k] !== base[k])) return true;
+  if (form.authMethod === "key" && (form.keyPath ?? "") !== (base.keyPath ?? "")) return true;
+  if (parseTags(tagText).join("\u0000") !== base.tags.join("\u0000")) return true;
+  return secret !== "" || (saved.hasSecret && secretMode === "clear");
+}
+
 export function ConnectionEditor(props: Props) {
   const { connection, folders } = props;
   const [form, setForm] = useState<ConnectionInput>(() => toInput(connection, props.defaultFolderId));
@@ -72,6 +96,9 @@ export function ConnectionEditor(props: Props) {
   const [secretMode, setSecretMode] = useState<"keep" | "set" | "clear">(connection?.hasSecret ? "keep" : "set");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Shown when Connect is pressed with unsaved edits. */
+  const [askSave, setAskSave] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
 
   const set = <K extends keyof ConnectionInput>(key: K, value: ConnectionInput[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
@@ -89,17 +116,16 @@ export function ConnectionEditor(props: Props) {
   const hasSavedSecret = connection?.hasSecret === true && !authChanged;
   const secretLabel = form.authMethod === "key" ? "Key passphrase" : "Password";
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  const dirty = connection !== null && isDirty(connection, form, tagText, secret, secretMode);
+
+  /** Saves the form; returns the saved connection, or null (with the error shown) on failure. */
+  async function save(): Promise<Connection | null> {
     setBusy(true);
     setError(null);
     const input: ConnectionInput = {
       ...form,
       keyPath: form.authMethod === "key" ? form.keyPath : null,
-      tags: tagText
-        .split(",")
-        .map((t) => t.trim())
-        .filter(Boolean),
+      tags: parseTags(tagText),
     };
     try {
       let saved: Connection;
@@ -117,12 +143,35 @@ export function ConnectionEditor(props: Props) {
         saved = await ipc.createConnection(input, storesSecret && secret ? secret : null);
       }
       setSecret("");
-      props.onSaved(saved);
+      return saved;
     } catch (err) {
       setError(errorMessage(err));
+      return null;
     } finally {
       setBusy(false);
     }
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    const saved = await save();
+    if (saved) void props.onSaved(saved);
+  }
+
+  function connectClicked(c: Connection) {
+    if (dirty) setAskSave(true);
+    else props.onConnect(c);
+  }
+
+  async function saveAndConnect() {
+    setAskSave(false);
+    // Same checks as the Save button (required fields, port range).
+    if (!formRef.current?.reportValidity()) return;
+    const saved = await save();
+    if (!saved) return;
+    // onSaved re-opens the editor pane, so the tab must be opened after it finishes.
+    await props.onSaved(saved);
+    props.onConnect(saved);
   }
 
   async function run(action: () => Promise<void>) {
@@ -135,13 +184,13 @@ export function ConnectionEditor(props: Props) {
   }
 
   return (
-    <form className="editor" onSubmit={submit} autoComplete="off">
+    <form ref={formRef} className="editor" onSubmit={submit} autoComplete="off">
       <header className="editor-head">
         <h2>{connection ? `Edit ${connection.name}` : "New connection"}</h2>
         {connection && (
           <div className="editor-actions">
             {isSsh(connection.protocol) && (
-              <button type="button" className="primary" onClick={() => props.onConnect(connection)}>
+              <button type="button" className="primary" disabled={busy} onClick={() => connectClicked(connection)}>
                 Connect
               </button>
             )}
@@ -332,6 +381,34 @@ export function ConnectionEditor(props: Props) {
           {connection ? "Save" : "Create"}
         </button>
       </footer>
+
+      {askSave && connection && (
+        <div className="overlay overlay-window" role="dialog" aria-modal="true" aria-labelledby="save-first-title">
+          <div className="dialog">
+            <h3 id="save-first-title">Save changes before connecting?</h3>
+            <p>
+              {connection.name} has unsaved changes. Connecting without saving uses the settings that were last saved.
+            </p>
+            <div className="editor-foot">
+              <button type="button" onClick={() => setAskSave(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAskSave(false);
+                  props.onConnect(connection);
+                }}
+              >
+                Connect without saving
+              </button>
+              <button type="button" className="primary" autoFocus onClick={() => void saveAndConnect()}>
+                Save and connect
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </form>
   );
 }
