@@ -99,8 +99,12 @@ export default function App() {
       const summary = await ipc.importConnections();
       if (!summary) return;
       await refresh();
+      const legacy =
+        summary.legacy > 0
+          ? ` Warning: ${summary.legacy} use the Legacy profile (weak SSH algorithms, or unencrypted VNC); review them before connecting.`
+          : "";
       setStatus({
-        text: `Imported ${summary.connections} connection(s) and ${summary.folders} folder(s). Passwords are not included in exports; add them per connection.`,
+        text: `Imported ${summary.connections} connection(s) and ${summary.folders} folder(s). Passwords are not included in exports; add them per connection.${legacy}`,
         error: false,
       });
     } catch (e) {

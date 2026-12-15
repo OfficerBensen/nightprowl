@@ -276,9 +276,14 @@ impl ConnectionInput {
             )));
         }
 
-        if !matches!(self.protocol, Protocol::Ssh | Protocol::Sftp) {
-            self.crypto_profile = CryptoProfile::Modern;
-        }
+        // SSH/SFTP use all three profiles. VNC uses the field for one choice: Legacy
+        // means "Allow unencrypted", so it is kept (FIPS has no meaning there). RDP has
+        // no profile.
+        self.crypto_profile = match (self.protocol, self.crypto_profile) {
+            (Protocol::Ssh | Protocol::Sftp, p) => p,
+            (Protocol::Vnc, CryptoProfile::Legacy) => CryptoProfile::Legacy,
+            _ => CryptoProfile::Modern,
+        };
 
         Ok(self)
     }
@@ -350,6 +355,23 @@ pub(crate) mod tests {
         let mut input = ssh_input();
         input.protocol = Protocol::Rdp;
         input.crypto_profile = CryptoProfile::Legacy;
+        assert_eq!(
+            input.normalize().unwrap().crypto_profile,
+            CryptoProfile::Modern
+        );
+    }
+
+    #[test]
+    fn vnc_keeps_allow_unencrypted() {
+        let mut input = ssh_input();
+        input.protocol = Protocol::Vnc;
+        input.port = 5900;
+        input.crypto_profile = CryptoProfile::Legacy;
+        assert_eq!(
+            input.clone().normalize().unwrap().crypto_profile,
+            CryptoProfile::Legacy
+        );
+        input.crypto_profile = CryptoProfile::Fips;
         assert_eq!(
             input.normalize().unwrap().crypto_profile,
             CryptoProfile::Modern

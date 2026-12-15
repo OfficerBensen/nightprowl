@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::Connection as SqliteConn;
 use serde::{Deserialize, Serialize};
 
-use super::models::{ConnectionInput, FolderInput};
+use super::models::{ConnectionInput, CryptoProfile, FolderInput};
 use super::{new_id, now, repo};
 use crate::error::{AppError, AppResult};
 
@@ -43,6 +43,9 @@ pub type ExportConnection = ConnectionInput;
 pub struct ImportSummary {
     pub folders: usize,
     pub connections: usize,
+    /// Imported connections with the Legacy profile (weak SSH algorithms, or
+    /// unencrypted VNC), so the user is told about them.
+    pub legacy: usize,
 }
 
 pub fn export(conn: &SqliteConn) -> AppResult<ExportFile> {
@@ -137,18 +140,23 @@ pub fn import(conn: &SqliteConn, file: ExportFile) -> AppResult<ImportSummary> {
     }
 
     let mut count = 0;
+    let mut legacy = 0;
     for c in file.connections {
         let mut input = c;
         input.folder_id = input.folder_id.and_then(|f| id_map.get(&f).cloned());
         let name = input.name.clone();
-        repo::insert_connection(conn, &new_id(), input, None)
+        let saved = repo::insert_connection(conn, &new_id(), input, None)
             .map_err(|e| prefix(e, &format!("connection '{name}'")))?;
         count += 1;
+        if saved.crypto_profile == CryptoProfile::Legacy {
+            legacy += 1;
+        }
     }
 
     Ok(ImportSummary {
         folders: id_map.len(),
         connections: count,
+        legacy,
     })
 }
 
@@ -203,7 +211,8 @@ mod tests {
             summary,
             ImportSummary {
                 folders: 2,
-                connections: 1
+                connections: 1,
+                legacy: 0
             }
         );
 
@@ -249,5 +258,19 @@ mod tests {
         let conn = db.lock().unwrap();
         let s = import(&conn, parse(json).unwrap()).unwrap();
         assert_eq!(s.folders, 2);
+    }
+
+    #[test]
+    fn counts_legacy_connections() {
+        let json = r#"{"format":"nightprowl-connections","version":1,"exportedAt":0,"folders":[],
+            "connections":[
+              {"name":"old","protocol":"ssh","host":"h","port":22,"authMethod":"agent","cryptoProfile":"legacy"},
+              {"name":"vnc","protocol":"vnc","host":"h","port":5900,"authMethod":"password","cryptoProfile":"legacy"},
+              {"name":"rdp","protocol":"rdp","host":"h","port":3389,"authMethod":"password","cryptoProfile":"legacy"},
+              {"name":"new","protocol":"ssh","host":"h","port":22,"authMethod":"agent"}]}"#;
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.lock().unwrap();
+        let s = import(&conn, parse(json).unwrap()).unwrap();
+        assert_eq!((s.connections, s.legacy), (4, 2));
     }
 }

@@ -77,6 +77,8 @@ export type SecretUpdate =
 export interface ImportSummary {
   folders: number;
   connections: number;
+  /** Connections imported with the Legacy profile (weak SSH algorithms, or unencrypted VNC). */
+  legacy: number;
 }
 
 export const DEFAULT_PORTS: Record<Protocol, number> = { ssh: 22, sftp: 22, rdp: 3389, vnc: 5900 };
