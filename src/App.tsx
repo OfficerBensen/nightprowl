@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ConnectionEditor } from "./components/ConnectionEditor";
 import { FolderEditor } from "./components/FolderEditor";
 import { KnownHostsDialog } from "./components/KnownHostsDialog";
+import { SmartCardDialog } from "./components/SmartCardDialog";
 import { DesktopTab } from "./components/DesktopTab";
 import { Sidebar, type Selection } from "./components/Sidebar";
 import { TerminalTab } from "./components/TerminalTab";
@@ -31,6 +32,7 @@ export default function App() {
   const [connections, setConnections] = useState<Connection[]>([]);
   const [pane, setPane] = useState<Pane>({ kind: "empty" });
   const [showKnownHosts, setShowKnownHosts] = useState(false);
+  const [showSmartCards, setShowSmartCards] = useState(false);
   // Bumped to remount an editor when the same item is reopened.
   const [paneKey, setPaneKey] = useState(0);
   const [status, setStatus] = useState<{ text: string; error: boolean } | null>(null);
@@ -136,8 +138,10 @@ export default function App() {
         onImport={doImport}
         onExport={doExport}
         onKnownHosts={() => setShowKnownHosts(true)}
+        onSmartCards={() => setShowSmartCards(true)}
       />
       {showKnownHosts && <KnownHostsDialog onClose={() => setShowKnownHosts(false)} />}
+      {showSmartCards && <SmartCardDialog onClose={() => setShowSmartCards(false)} />}
       <main className="workspace">
         <div className="tabbar" role="tablist" aria-label="Sessions">
           <button

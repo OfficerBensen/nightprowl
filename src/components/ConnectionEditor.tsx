@@ -344,7 +344,13 @@ export function ConnectionEditor(props: Props) {
         )}
 
         {form.authMethod === "smartcard" && (
-          <p className="hint span-2">The card PIN is asked for when connecting and is never saved.</p>
+          <p className="hint span-2">
+            {form.protocol === "rdp"
+              ? "Your smart-card readers are redirected to the server; sign in with the card and its PIN on the " +
+                "remote sign-in screen. The server must allow connections without Network Level Authentication."
+              : "Signs in with the card's PIV Authentication key. The PIN is asked for once per card session and " +
+                "is never saved."}
+          </p>
         )}
 
         {isSsh(form.protocol) && (

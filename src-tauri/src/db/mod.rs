@@ -4,6 +4,7 @@
 pub mod known_hosts;
 pub mod models;
 pub mod repo;
+pub mod settings;
 pub mod tls_certs;
 pub mod transfer;
 
@@ -22,6 +23,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0002_known_hosts.sql"),
     include_str!("../../migrations/0003_rdp_certificates.sql"),
     include_str!("../../migrations/0004_tls_certificates.sql"),
+    include_str!("../../migrations/0005_app_settings.sql"),
 ];
 
 pub struct Db {

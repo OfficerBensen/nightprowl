@@ -34,7 +34,10 @@ use crate::db::Db;
 use crate::db::models::Connection;
 use crate::error::{AppError, AppResult};
 use crate::rdp::{self, RdpCmd, RdpInfo, RdpParams, input::InputEvent};
-use crate::ssh::client::{self, ClientHandler, HostKeyGate, NegotiatedAlgorithms, SessionError};
+use crate::smartcard::{self, CardManager};
+use crate::ssh::client::{
+    self, CardAuth, ClientHandler, HostKeyGate, NegotiatedAlgorithms, SessionError,
+};
 use crate::vnc::{self, VncCmd, VncInfo, VncParams};
 use utf8::Utf8Decoder;
 
@@ -114,6 +117,8 @@ struct SessionEntry {
 #[derive(Default)]
 pub struct SessionManager {
     sessions: Mutex<HashMap<Uuid, SessionEntry>>,
+    /// Smart-card state shared by every SSH session (and the smart-card commands).
+    cards: Arc<CardManager>,
 }
 
 pub struct OpenParams {
@@ -134,6 +139,10 @@ fn clamp_size(cols: u32, rows: u32) -> (u32, u32) {
 }
 
 impl SessionManager {
+    pub fn cards(&self) -> &Arc<CardManager> {
+        &self.cards
+    }
+
     fn register(&self, id: Uuid, control: Control) -> AppResult<HostKeyReply> {
         let host_key_reply: HostKeyReply = Arc::new(Mutex::new(None));
         let mut map = self.sessions.lock().map_err(|_| lock_err())?;
@@ -160,6 +169,10 @@ impl SessionManager {
         db: Arc<Db>,
         params: OpenParams,
     ) -> AppResult<()> {
+        let cards = CardAuth {
+            manager: self.cards.clone(),
+            module: smartcard::module_path(&db)?.0,
+        };
         let (tx, rx) = mpsc::unbounded_channel();
         let handle: HandleSlot = Arc::new(Mutex::new(None));
         let host_key_reply = self.register(
@@ -173,7 +186,7 @@ impl SessionManager {
         let manager = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
             let id = params.id;
-            run_ssh(events, db, params, rx, host_key_reply, handle).await;
+            run_ssh(events, db, params, cards, rx, host_key_reply, handle).await;
             manager.remove(id);
         });
         Ok(())
@@ -417,6 +430,7 @@ async fn run_ssh(
     events: Arc<dyn EventSink>,
     db: Arc<Db>,
     params: OpenParams,
+    cards: CardAuth,
     mut rx: mpsc::UnboundedReceiver<SessionCmd>,
     host_key_reply: HostKeyReply,
     handle_slot: HandleSlot,
@@ -448,7 +462,7 @@ async fn run_ssh(
         async {
             let mut connected = client::connect(&conn, gate).await?;
             emit.status(&SessionStatus::Authenticating);
-            client::authenticate(&mut connected.handle, &conn, secret).await?;
+            client::authenticate(&mut connected.handle, &conn, secret, &cards).await?;
             let channel = connected.handle.channel_open_session().await.map_err(|e| {
                 SessionError::new("protocol", format!("could not open a channel: {e}"))
             })?;

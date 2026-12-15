@@ -12,6 +12,7 @@ pub mod frames;
 pub mod input;
 #[cfg(test)]
 mod integration;
+mod scard;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,14 +31,17 @@ use ironrdp::pdu::gcc::{ConnectionType, KeyboardType, RdpVersion};
 use ironrdp::pdu::nego::SecurityProtocol;
 use ironrdp::pdu::rdp::capability_sets::{MajorPlatformType, RailSupportLevel};
 use ironrdp::pdu::rdp::client_info::{PerformanceFlags, TimezoneInfo};
+use ironrdp::rdpdr::Rdpdr;
+use ironrdp::rdpsnd::client::{NoopRdpsndBackend, Rdpsnd};
 use ironrdp::session::image::DecodedImage;
 use ironrdp::session::{
     ActiveStage, ActiveStageBuilder, ActiveStageOutput, GracefulDisconnectReason,
 };
+use ironrdp::svc::SvcProcessorMessages;
 use ironrdp_tokio::{FramedWrite, TokioFramed};
 use serde::Serialize;
 use tokio::net::TcpStream;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -96,6 +100,8 @@ pub struct RdpInfo {
     pub certificate_subject: String,
     /// "system" (chains to the OS trust store) or "pinned" (trusted by the user).
     pub certificate_trust: &'static str,
+    /// The local smart-card reader is redirected to the server.
+    pub smart_card: bool,
     pub width: u16,
     pub height: u16,
 }
@@ -106,6 +112,8 @@ struct Connected {
     result: ConnectionResult,
     framed: Framed,
     info: RdpInfo,
+    /// Set when the smart-card reader is redirected: signalled when a card call completes.
+    scard_wake: Option<Arc<Notify>>,
 }
 
 /// CredSSP only needs the network for Kerberos KDC requests. They are not supported,
@@ -171,12 +179,16 @@ fn build_config(
             },
             false,
         ),
-        AuthMethod::SmartCard => {
-            return Err(SessionError::new(
-                "unsupported",
-                "smart-card sign-in for RDP is not available yet",
-            ));
-        }
+        // The reader is redirected and the user signs in with the card (and its PIN) on
+        // the server's own sign-in screen. CredSSP would need the PIN here and Kerberos
+        // PKINIT, so only TLS is offered; the tab flags the session as "No NLA".
+        AuthMethod::SmartCard => (
+            Credentials::UsernamePassword {
+                username,
+                password: String::new(),
+            },
+            false,
+        ),
         AuthMethod::Key | AuthMethod::Agent => {
             return Err(SessionError::new(
                 "unsupported",
@@ -241,6 +253,13 @@ fn build_config(
 fn connector_error(e: &ConnectorError) -> SessionError {
     let detail = e.report().to_string();
     match e.kind() {
+        ConnectorErrorKind::Negotiation(_) if detail.contains("HYBRID_REQUIRED") => {
+            SessionError::new(
+                "protocol",
+                "the server requires Network Level Authentication (NLA), which smart-card sign-in cannot use; \
+             the server must allow connections without NLA for smart-card sign-in",
+            )
+        }
         ConnectorErrorKind::Credssp(_) | ConnectorErrorKind::AccessDenied => SessionError::new(
             "auth_failed",
             format!("the server rejected the sign-in ({detail})"),
@@ -267,6 +286,21 @@ async fn connect(
 ) -> Result<Connected, SessionError> {
     let config = build_config(conn, secret.as_ref(), width, height)?;
     drop(secret);
+    let smart_card = conn.auth_method == AuthMethod::SmartCard;
+    if smart_card {
+        let available = tauri::async_runtime::spawn_blocking(scard::reader_available)
+            .await
+            .map_err(|e| {
+                SessionError::new("card_error", format!("the smart-card check failed: {e}"))
+            })?
+            .map_err(|e| SessionError::new("card_unavailable", e))?;
+        if !available {
+            return Err(SessionError::new(
+                "card_unavailable",
+                "no smart-card reader is connected",
+            ));
+        }
+    }
 
     let tcp = tokio::time::timeout(
         TCP_CONNECT_TIMEOUT,
@@ -284,6 +318,18 @@ async fn connect(
         // Display Control lets the remote desktop follow the tab's size.
         DrdynvcClient::new().with_dynamic_channel(DisplayControlClient::new(|_| Ok(Vec::new()))),
     );
+    let mut scard_wake = None;
+    if smart_card {
+        let backend = scard::PcscBackend::new();
+        scard_wake = Some(backend.waker());
+        connector = connector
+            // Servers only use RDPDR when RDPSND is also present; audio is discarded.
+            .with_static_channel(Rdpsnd::new(Box::new(NoopRdpsndBackend)))
+            .with_static_channel(
+                Rdpdr::new(Box::new(backend), "Nightprowl".to_owned())
+                    .with_smartcard(scard::DEVICE_ID),
+            );
+    }
     let mut framed = TokioFramed::new(tcp);
 
     let (tls, cert, should_upgrade) = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
@@ -336,6 +382,7 @@ async fn connect(
         certificate_fingerprint: cert.fingerprint.clone(),
         certificate_subject: cert.subject.clone(),
         certificate_trust: trust,
+        smart_card,
         width: result.desktop_size.width,
         height: result.desktop_size.height,
     };
@@ -343,6 +390,7 @@ async fn connect(
         result,
         framed,
         info,
+        scard_wake,
     })
 }
 
@@ -389,6 +437,7 @@ pub async fn run(
         result,
         framed,
         info,
+        scard_wake,
     } = connected;
     tracing::info!(
         session = %id,
@@ -396,6 +445,7 @@ pub async fn run(
         tls = %info.tls_version,
         cipher = %info.tls_cipher_suite,
         trust = info.certificate_trust,
+        smart_card = info.smart_card,
         width = info.width,
         height = info.height,
         "rdp connected"
@@ -406,7 +456,7 @@ pub async fn run(
         vnc: None,
     });
 
-    let outcome = active_session(result, framed, &frames, &mut rx).await;
+    let outcome = active_session(result, framed, &frames, &mut rx, scard_wake).await;
     match outcome {
         Ok(reason) => {
             tracing::info!(session = %id, ?reason, "rdp disconnected");
@@ -439,7 +489,10 @@ async fn active_session(
     framed: Framed,
     frames: &FrameSink,
     rx: &mut mpsc::UnboundedReceiver<RdpCmd>,
+    scard_wake: Option<Arc<Notify>>,
 ) -> Result<EndReason, SessionError> {
+    let has_scard = scard_wake.is_some();
+    let scard_wake = scard_wake.unwrap_or_default();
     let mut image = DecodedImage::new(
         PixelFormat::RgbA32,
         result.desktop_size.width,
@@ -546,6 +599,21 @@ async fn active_session(
                         }
                         _ => {}
                     }
+                }
+            }
+            () = scard_wake.notified(), if has_scard => {
+                // Smart-card calls that completed on their own threads.
+                let messages = stage
+                    .get_svc_processor_mut::<Rdpdr>()
+                    .map(Rdpdr::poll_deferred_messages)
+                    .transpose()
+                    .map_err(|e| SessionError::new("protocol", format!("smart-card redirection failed: {e}")))?
+                    .unwrap_or_default();
+                if !messages.is_empty() {
+                    let frame = stage
+                        .process_svc_processor_messages(SvcProcessorMessages::<Rdpdr>::new(messages))
+                        .map_err(|e| session_error(&e))?;
+                    write(&mut writer, &frame).await?;
                 }
             }
             _ = flush.tick(), if !dirty.is_empty() => {

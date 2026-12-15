@@ -396,6 +396,11 @@ export function DesktopTab({ protocol, connection, active, onState, onClose }: P
             No NLA
           </span>
         )}
+        {info?.rdp?.smartCard && (
+          <span className="badge" title="Your smart-card readers are redirected; enter the PIN on the server's sign-in screen">
+            Smart card
+          </span>
+        )}
         {info?.vnc && !info.vnc.encrypted && (
           <span
             className="badge badge-warn"
@@ -549,6 +554,12 @@ function InfoPanel({
           <dd>RFB {vnc.rfbVersion}</dd>
           <dt>Name</dt>
           <dd>{vnc.desktopName || "—"}</dd>
+        </>
+      )}
+      {rdp?.smartCard && (
+        <>
+          <dt>Smart card</dt>
+          <dd>Local readers redirected</dd>
         </>
       )}
       <dt>Desktop</dt>

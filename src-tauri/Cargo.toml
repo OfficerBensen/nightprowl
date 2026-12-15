@@ -38,7 +38,10 @@ tauri-plugin-opener = "2"
 # certificate check stay ours (ironrdp-tls enables rustls key logging via SSLKEYLOGFILE).
 # connector + session: connection sequence and active stage; graphics: bitmap/RemoteFX
 # decoding; input: fast-path input state; dvc + displaycontrol: dynamic resize.
-ironrdp = { version = "0.18", default-features = false, features = ["core", "pdu", "connector", "session", "graphics", "input", "svc", "dvc", "displaycontrol"] }
+# rdpdr (Phase 7): device redirection, used only for the smart-card device (our PC/SC
+# backend in rdp/scard.rs). rdpsnd: servers only talk RDPDR when RDPSND is also
+# advertised (MS-RDPEFS Appendix A<1>); it runs with the no-op audio backend.
+ironrdp = { version = "0.18", default-features = false, features = ["core", "pdu", "connector", "session", "graphics", "input", "svc", "dvc", "displaycontrol", "rdpdr", "rdpsnd"] }
 # Async framing over a tokio stream (reqwest/Kerberos network client off).
 ironrdp-tokio = { version = "0.13", default-features = false }
 # TLS to the RDP server, on the aws-lc-rs backend russh already uses.
@@ -54,6 +57,13 @@ sha2 = "0.11"
 # des's zeroize feature clears the key schedule on drop.
 flate2 = "1.1"
 des = { version = "0.9", features = ["zeroize"] }
+# Smart cards (Phase 7). cryptoki: PKCS#11 for SSH keys on CAC/PIV cards; loads the
+# card's PKCS#11 module (e.g. OpenSC) at run time through libloading, so nothing is
+# linked at build time; PINs are secrecy::SecretString (zeroized on drop).
+cryptoki = "0.12"
+# PC/SC for RDP smart-card redirection: links WinSCard (Windows), PCSC.framework
+# (macOS) or libpcsclite (Linux, needs libpcsclite-dev to build).
+pcsc = "2.9"
 
 [lints.rust]
 unsafe_code = "forbid"

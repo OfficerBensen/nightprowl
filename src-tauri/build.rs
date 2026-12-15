@@ -33,6 +33,9 @@ const COMMANDS: &[&str] = &[
     "sftp_download",
     "answer_transfer_conflict",
     "cancel_transfer",
+    "smart_card_status",
+    "set_pkcs11_module",
+    "lock_smart_cards",
 ];
 
 fn main() {

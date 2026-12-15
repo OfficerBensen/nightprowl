@@ -15,6 +15,7 @@ interface Props {
   onImport: () => void;
   onExport: () => void;
   onKnownHosts: () => void;
+  onSmartCards: () => void;
 }
 
 function matches(c: Connection, q: string): boolean {
@@ -148,6 +149,9 @@ export function Sidebar(props: Props) {
         </button>
         <button type="button" onClick={props.onKnownHosts}>
           Known hosts…
+        </button>
+        <button type="button" onClick={props.onSmartCards}>
+          Smart cards…
         </button>
       </div>
     </aside>

@@ -124,6 +124,8 @@ label.check input { width: auto; margin-top: 2px; }
 .known-hosts td { padding: 4px 8px; border-top: 1px solid var(--border); vertical-align: middle; }
 .known-hosts td:not(:nth-child(3)), .known-hosts th { white-space: nowrap; }
 .known-hosts td code { font-family: "Cascadia Mono", Consolas, Menlo, monospace; font-size: 12px; word-break: break-all; }
+.module-row { display: flex; align-items: flex-end; gap: 8px; }
+.module-row label { flex: 1; display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; }
 
 /* Session tabs */
 .tabbar { display: flex; align-items: stretch; gap: 2px; padding: 0 6px; overflow-x: auto; flex-shrink: 0; }

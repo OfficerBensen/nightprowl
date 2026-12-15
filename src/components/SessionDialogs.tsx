@@ -1,7 +1,13 @@
 import { useState, type FormEvent } from "react";
 import type { HostKeyRequest } from "../lib/ipc";
 
-export type SecretKind = "password" | "passphrase";
+export type SecretKind = "password" | "passphrase" | "pin";
+
+const SECRET_LABELS: Record<SecretKind, string> = {
+  password: "Password",
+  passphrase: "Key passphrase",
+  pin: "Smart-card PIN",
+};
 
 /** Trust prompt for an SSH host key or (with `noun="certificate"`) an RDP server certificate. */
 export function HostKeyDialog({
@@ -90,7 +96,7 @@ export function SecretDialog(props: {
 }) {
   // Lives only while the dialog is open; cleared before it is sent.
   const [value, setValue] = useState("");
-  const label = props.kind === "password" ? "Password" : "Key passphrase";
+  const label = SECRET_LABELS[props.kind];
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -111,7 +117,11 @@ export function SecretDialog(props: {
           onChange={(e) => setValue(e.target.value)}
           autoFocus
         />
-        <p className="hint">Used for this connection only; it is not saved.</p>
+        <p className="hint">
+          {props.kind === "pin"
+            ? "Unlocks the card until it is removed or you lock smart cards; the PIN itself is not kept or saved."
+            : "Used for this connection only; it is not saved."}
+        </p>
         <div className="editor-foot">
           <button type="button" onClick={props.onCancel}>
             Cancel

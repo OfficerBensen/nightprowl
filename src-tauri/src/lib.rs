@@ -8,6 +8,7 @@ mod rdp;
 mod secrets;
 mod session;
 mod sftp;
+mod smartcard;
 mod ssh;
 mod tls;
 mod vnc;
@@ -21,7 +22,7 @@ use tracing_subscriber::EnvFilter;
 
 use commands::{
     AppState, connections as conn_cmd, known_hosts as hosts_cmd, sessions as session_cmd,
-    sftp as sftp_cmd, transfer as transfer_cmd,
+    sftp as sftp_cmd, smartcard as card_cmd, transfer as transfer_cmd,
 };
 
 pub fn run() {
@@ -37,10 +38,12 @@ pub fn run() {
             std::fs::create_dir_all(&dir)?;
             let db = db::Db::open(&dir.join("nightprowl.db"))?;
             tracing::info!("connection store opened");
+            let sessions = Arc::new(session::SessionManager::default());
+            sessions.cards().start_watcher();
             app.manage(AppState {
                 db: Arc::new(db),
                 secrets: Arc::new(secrets::KeyringStore),
-                sessions: Arc::new(session::SessionManager::default()),
+                sessions,
                 transfers: Arc::new(sftp::transfer::TransferManager::default()),
             });
             Ok(())
@@ -79,6 +82,9 @@ pub fn run() {
             sftp_cmd::sftp_download,
             sftp_cmd::answer_transfer_conflict,
             sftp_cmd::cancel_transfer,
+            card_cmd::smart_card_status,
+            card_cmd::set_pkcs11_module,
+            card_cmd::lock_smart_cards,
         ])
         .run(tauri::generate_context!());
 

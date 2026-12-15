@@ -2,6 +2,7 @@
 //! against the known_hosts store inside the handshake; unknown or changed keys are put
 //! to the user through `HostKeyGate::ask` and rejected unless the user accepts.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -17,6 +18,7 @@ use super::profile;
 use crate::db::Db;
 use crate::db::known_hosts::{self, HostKeyStatus};
 use crate::db::models::{AuthMethod, Connection, CryptoProfile};
+use crate::smartcard::{CardError, CardKey, CardManager, encoding};
 
 const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Covers the whole handshake, including the time the user takes to answer a host-key
@@ -414,12 +416,20 @@ fn rsa_hash_for(
     }
 }
 
-/// Authenticates with the connection's auth method. `secret` is the password or key
-/// passphrase (from the keyring or a prompt), if any.
+/// What smart-card login needs: the shared card state and the PKCS#11 module to load.
+#[derive(Clone)]
+pub struct CardAuth {
+    pub manager: Arc<CardManager>,
+    pub module: Option<PathBuf>,
+}
+
+/// Authenticates with the connection's auth method. `secret` is the password, key
+/// passphrase or smart-card PIN (from the keyring or a prompt), if any.
 pub async fn authenticate(
     handle: &mut Handle<ClientHandler>,
     conn: &Connection,
     secret: Option<Zeroizing<String>>,
+    cards: &CardAuth,
 ) -> Result<(), SessionError> {
     let user = conn.username.as_str();
     if user.is_empty() {
@@ -486,14 +496,122 @@ pub async fn authenticate(
             check(result, "the private key")
         }
         AuthMethod::Agent => authenticate_agent(handle, user, conn.crypto_profile).await,
-        AuthMethod::SmartCard => Err(SessionError::new(
-            "unsupported",
-            "smart-card login is not supported yet",
-        )),
+        AuthMethod::SmartCard => {
+            authenticate_card(handle, user, conn.crypto_profile, cards, secret).await
+        }
         AuthMethod::None => Err(SessionError::new(
             "invalid",
             "SSH connections need an auth method",
         )),
+    }
+}
+
+/// Session error kinds the frontend reacts to: it asks for the PIN on `pin_required` and
+/// `pin_incorrect`.
+fn card_error(e: CardError) -> SessionError {
+    let kind = match &e {
+        CardError::PinRequired { .. } => "pin_required",
+        CardError::PinIncorrect { .. } => "pin_incorrect",
+        CardError::PinLocked(_) => "pin_locked",
+        CardError::NoModule(_) | CardError::NoCard => "card_unavailable",
+        CardError::Other(_) => "card_error",
+    };
+    SessionError::new(kind, e.to_string())
+}
+
+/// Runs a blocking card call off the async runtime.
+async fn on_card<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, CardError> + Send + 'static,
+) -> Result<T, CardError> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| CardError::Other(format!("the smart-card task failed: {e}")))?
+}
+
+async fn authenticate_card(
+    handle: &mut Handle<ClientHandler>,
+    user: &str,
+    profile: CryptoProfile,
+    cards: &CardAuth,
+    pin: Option<Zeroizing<String>>,
+) -> Result<(), SessionError> {
+    let module = cards.module.clone().ok_or_else(|| {
+        card_error(CardError::NoModule(
+            "no PKCS#11 module was found; install OpenSC or choose your card's module under Smart cards"
+                .into(),
+        ))
+    })?;
+    let manager = cards.manager.clone();
+    let key = on_card(move || manager.ssh_key(&module, pin))
+        .await
+        .map_err(card_error)?;
+    tracing::info!(key_type = %key.public_key.algorithm(), "smart-card key found");
+    let hash = match key.kind {
+        encoding::KeyKind::Rsa => rsa_hash(handle, profile).await?,
+        encoding::KeyKind::Ec(_) => None,
+    };
+    let mut signer = CardSigner {
+        manager: cards.manager.clone(),
+        key: key.clone(),
+    };
+    match handle
+        .authenticate_publickey_with(user, key.public_key.clone(), hash, &mut signer)
+        .await
+    {
+        Ok(result) => check(result, &format!("the key on {}", key.label)),
+        Err(CardSignError::Send(e)) => Err(network_error(e)),
+        Err(CardSignError::Card(e)) => Err(card_error(e)),
+    }
+}
+
+/// Signs SSH user-auth requests on the card.
+struct CardSigner {
+    manager: Arc<CardManager>,
+    key: CardKey,
+}
+
+#[derive(Debug)]
+enum CardSignError {
+    Send(russh::SendError),
+    Card(CardError),
+}
+
+impl From<russh::SendError> for CardSignError {
+    fn from(e: russh::SendError) -> Self {
+        CardSignError::Send(e)
+    }
+}
+
+impl russh::Signer for CardSigner {
+    type Error = CardSignError;
+
+    fn auth_sign(
+        &mut self,
+        _key: &russh::keys::agent::AgentIdentity,
+        hash_alg: Option<HashAlg>,
+        to_sign: Vec<u8>,
+    ) -> impl Future<Output = Result<Vec<u8>, Self::Error>> + Send {
+        let manager = self.manager.clone();
+        let key = self.key.clone();
+        async move {
+            let req = encoding::sign_request(key.kind, hash_alg, &to_sign)
+                .map_err(|e| CardSignError::Card(CardError::Other(e)))?;
+            let input = req.input.clone();
+            let card_key = key.clone();
+            let raw = on_card(move || manager.sign(&card_key, &input))
+                .await
+                .map_err(CardSignError::Card)?;
+            let blob = encoding::signature_blob(&req, &raw)
+                .map_err(|e| CardSignError::Card(CardError::Other(e)))?;
+            // Same layout as russh's agent signer: the signed data, then the signature.
+            let mut out = to_sign;
+            let len = u32::try_from(blob.len()).map_err(|_| {
+                CardSignError::Card(CardError::Other("signature is too large".into()))
+            })?;
+            out.extend_from_slice(&len.to_be_bytes());
+            out.extend_from_slice(&blob);
+            Ok(out)
+        }
     }
 }
 

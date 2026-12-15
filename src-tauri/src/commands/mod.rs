@@ -4,6 +4,7 @@ pub mod connections;
 pub mod known_hosts;
 pub mod sessions;
 pub mod sftp;
+pub mod smartcard;
 pub mod transfer;
 
 use std::sync::Arc;

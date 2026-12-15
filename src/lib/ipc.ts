@@ -134,6 +134,28 @@ export interface RdpInfo {
   certificateTrust: "system" | "pinned";
   width: number;
   height: number;
+  /** The local smart-card readers are redirected to the server. */
+  smartCard: boolean;
+}
+
+/** Mirrors `smartcard::TokenStatus`. */
+export interface TokenStatus {
+  label: string;
+  manufacturer: string;
+  model: string;
+  serial: string;
+  /** A logged-in card session is open (the PIN was entered and the card is still inserted). */
+  unlocked: boolean;
+}
+
+/** Mirrors `smartcard::CardStatus`. */
+export interface CardStatus {
+  /** The module in use: the configured one, else the auto-detected one. */
+  modulePath: string | null;
+  /** True when `modulePath` was chosen by you rather than detected. */
+  moduleConfigured: boolean;
+  tokens: TokenStatus[];
+  error: string | null;
 }
 
 /** Mirrors `vnc::VncInfo`. */
@@ -319,6 +341,12 @@ export const ipc = {
   removeKnownHost: (host: string, port: number, fingerprint: string) =>
     invoke<null>("remove_known_host", { host, port, fingerprint }),
   openExternalUrl: (url: string) => invoke<null>("open_external_url", { url }),
+
+  smartCardStatus: () => invoke<CardStatus>("smart_card_status"),
+  /** Sets the PKCS#11 module (an absolute path to a library), or null to go back to auto-detection. */
+  setPkcs11Module: (path: string | null) => invoke<null>("set_pkcs11_module", { path }),
+  /** Logs out of every card; the next use asks for the PIN again. */
+  lockSmartCards: () => invoke<null>("lock_smart_cards"),
 
   /** Opens the session's SFTP channel if needed; resolves to the login folder. */
   sftpHome: (sessionId: string) => invoke<string>("sftp_home", { sessionId }),

@@ -94,6 +94,8 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
       if (s.error.kind === "secret_required") setSecretPrompt({ kind: "password", message: null });
       else if (s.error.kind === "passphrase_required")
         setSecretPrompt({ kind: "passphrase", message: s.error.message });
+      else if (s.error.kind === "pin_required" || s.error.kind === "pin_incorrect")
+        setSecretPrompt({ kind: "pin", message: s.error.message });
       // A rejected password (saved or typed) is asked for again rather than retried as is.
       else if (s.error.kind === "auth_failed" && connRef.current.authMethod === "password")
         setSecretPrompt({

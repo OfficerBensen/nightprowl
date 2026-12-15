@@ -39,6 +39,9 @@
     "allow-sftp-download",
     "allow-answer-transfer-conflict",
     "allow-cancel-transfer",
+    "allow-smart-card-status",
+    "allow-set-pkcs11-module",
+    "allow-lock-smart-cards",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]

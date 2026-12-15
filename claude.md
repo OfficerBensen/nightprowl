@@ -107,7 +107,9 @@ Show the negotiated algorithms in the session tab's info panel.
 
 \- All Tauri commands return Result<T, AppError> with a serializable error type; no unwrap/expect outside tests.
 
-\- Modules: db/, secrets/, ssh/, sftp/, session/, rdp/, vnc/, commands/.
+\- Modules: db/, secrets/, ssh/, sftp/, session/, rdp/, vnc/, smartcard/, commands/.
+- Smart cards (smartcard/): the PKCS#11 module path is an app setting (db/settings.rs, app_settings table), set only from the Smart cards dialog and never imported, because loading a module runs its code; empty means auto-detect OpenSC/ActivClient. The PIN is used once for C_Login and zeroized; the logged-in PKCS#11 session is the "card session". A watcher thread closes it when the card is removed, and lock_smart_cards (the app lock) logs out of all cards.
+- RDP smart-card connections use TLS only (no NLA): the reader is redirected over RDPDR through our PC/SC backend (rdp/scard.rs), and the user enters the PIN on the server's sign-in screen; APDUs are never logged. RDPDR needs the RDPSND channel too (a no-op backend). Linux builds need libpcsclite-dev.
 
 
 
@@ -135,9 +137,9 @@ Show the negotiated algorithms in the session tab's info panel.
 
 \- \[x] Phase 4 — crypto profiles + host keys hardening
 
-\- \[ ] Phase 5 — RDP
+\- \[x] Phase 5 — RDP
 
 \- \[x] Phase 6 — VNC + polish
 
-\- \[ ] Phase 7 — smart cards (CAC/PIV)
+\- \[x] Phase 7 — smart cards (CAC/PIV)
 

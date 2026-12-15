@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lock-smart-cards"
+description = "Enables the lock_smart_cards command without any pre-configured scope."
+commands.allow = ["lock_smart_cards"]
+
+[[permission]]
+identifier = "deny-lock-smart-cards"
+description = "Denies the lock_smart_cards command without any pre-configured scope."
+commands.deny = ["lock_smart_cards"]
