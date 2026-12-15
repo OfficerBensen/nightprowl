@@ -154,7 +154,7 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
       fontFamily: '"Cascadia Mono", Consolas, Menlo, "DejaVu Sans Mono", monospace',
       fontSize: 14,
       scrollback: 5000,
-      theme: { background: "#0b0d11", foreground: "#d7dce4", cursor: "#d7dce4" },
+      theme: { background: "#0b0e15", foreground: "#d7dae0", cursor: "#ffc430", selectionBackground: "#ffc43040" },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -345,7 +345,7 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
             />
           )}
         </div>
-        {showFiles && <FilesPanel sessionId={sessionId} />}
+        {showFiles && <FilesPanel sessionId={sessionId} label={connection.name} />}
       </div>
     </div>
   );

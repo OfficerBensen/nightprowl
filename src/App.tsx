@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import eyes from "./assets/eyes.png";
 import { ConnectionEditor } from "./components/ConnectionEditor";
 import { FolderEditor } from "./components/FolderEditor";
 import { KnownHostsDialog } from "./components/KnownHostsDialog";
@@ -6,7 +7,8 @@ import { SmartCardDialog } from "./components/SmartCardDialog";
 import { DesktopTab } from "./components/DesktopTab";
 import { Sidebar, type Selection } from "./components/Sidebar";
 import { TerminalTab } from "./components/TerminalTab";
-import { errorMessage, ipc, type Connection, type Folder, type SessionState } from "./lib/ipc";
+import { TransfersDrawer } from "./components/TransfersDrawer";
+import { errorMessage, ipc, type AppInfo, type Connection, type Folder, type SessionState } from "./lib/ipc";
 
 type Pane =
   | { kind: "empty" }
@@ -33,6 +35,7 @@ export default function App() {
   const [pane, setPane] = useState<Pane>({ kind: "empty" });
   const [showKnownHosts, setShowKnownHosts] = useState(false);
   const [showSmartCards, setShowSmartCards] = useState(false);
+  const [about, setAbout] = useState<AppInfo | null>(null);
   // Bumped to remount an editor when the same item is reopened.
   const [paneKey, setPaneKey] = useState(0);
   const [status, setStatus] = useState<{ text: string; error: boolean } | null>(null);
@@ -143,20 +146,29 @@ export default function App() {
         onExport={doExport}
         onKnownHosts={() => setShowKnownHosts(true)}
         onSmartCards={() => setShowSmartCards(true)}
+        onAbout={() => {
+          ipc
+            .appInfo()
+            .then(setAbout)
+            .catch((e: unknown) => setStatus({ text: errorMessage(e), error: true }));
+        }}
       />
       {showKnownHosts && <KnownHostsDialog onClose={() => setShowKnownHosts(false)} />}
       {showSmartCards && <SmartCardDialog onClose={() => setShowSmartCards(false)} />}
+      {about && <AboutDialog info={about} onClose={() => setAbout(null)} />}
       <main className="workspace">
         <div className="tabbar" role="tablist" aria-label="Sessions">
-          <button
-            type="button"
-            role="tab"
-            className={`tab tab-home ${activeTab === null ? "active" : ""}`}
-            aria-selected={activeTab === null}
-            onClick={() => setActiveTab(null)}
-          >
-            Connections
-          </button>
+          {tabs.length > 0 && (
+            <button
+              type="button"
+              role="tab"
+              className={`tab tab-home ${activeTab === null ? "active" : ""}`}
+              aria-selected={activeTab === null}
+              onClick={() => setActiveTab(null)}
+            >
+              Connections
+            </button>
+          )}
           {tabs.map((t, index) => {
             const live = connections.find((c) => c.id === t.connection.id) ?? t.connection;
             return (
@@ -266,12 +278,63 @@ export default function App() {
               onCancel={() => open({ kind: "empty" })}
             />
           ) : (
-            <div className="empty">
-              <p className="muted">Select a connection to edit it, or create a new one.</p>
-            </div>
+            <Welcome onNewConnection={() => open({ kind: "connection", id: null, folderId: selectedFolderId() })} />
           )}
         </section>
+        <TransfersDrawer />
       </main>
+    </div>
+  );
+}
+
+function Welcome({ onNewConnection }: { onNewConnection: () => void }) {
+  return (
+    <div className="welcome">
+      <img src={eyes} alt="" />
+      <h1>Nightprowl</h1>
+      <p>Double-click a saved connection to connect, or click it to edit.</p>
+      <button type="button" className="primary" onClick={onNewConnection}>
+        New connection
+      </button>
+      <ul className="tips">
+        <li>Open the same host as many times as you like; every tab is its own session. Drag tabs to reorder them.</li>
+        <li>In a terminal, Ctrl+Shift+C copies the selection and Ctrl+Shift+V pastes. Ctrl+click opens a link.</li>
+        <li>Files opens an SFTP browser on the same SSH connection; transfers show in the bar below.</li>
+        <li>SSH, SFTP, RDP and VNC. Smart cards (CAC/PIV) work for SSH sign-in and RDP redirection.</li>
+      </ul>
+    </div>
+  );
+}
+
+function AboutDialog({ info, onClose }: { info: AppInfo; onClose: () => void }) {
+  return (
+    <div
+      className="overlay overlay-window"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="about-title"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onClose();
+      }}
+    >
+      <div className="dialog about">
+        <img src={eyes} alt="" />
+        <div className="about-text">
+          <h3 id="about-title">
+            {info.name} {info.version}
+          </h3>
+          <p>Remote connections in tabs: SSH and SFTP with Modern, FIPS and Legacy crypto profiles, RDP, VNC, and CAC/PIV smart cards.</p>
+          <p className="muted">
+            Local only: no cloud sync, no telemetry. Passwords and passphrases are kept in the operating system's keyring, never
+            in the app's database.
+          </p>
+          <div className="editor-foot">
+            <button type="button" className="primary" autoFocus onClick={onClose}>
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
+import { formatSize, plural } from "../lib/format";
 import {
   errorMessage,
   ipc,
@@ -6,26 +7,15 @@ import {
   type ConflictDecision,
   type ConflictRequest,
   type RemoteEntry,
-  type TransferProgress,
-  type TransferStatus,
 } from "../lib/ipc";
+import { ENDED, publishTransfers, type TransferItem } from "../lib/transfers";
 
 interface Props {
   /** The connected session, or null while it is not connected. */
   sessionId: string | null;
-}
-
-interface TransferItem {
-  id: string;
+  /** The connection's name, shown next to its transfers in the Transfers bar. */
   label: string;
-  /** True while the native picker is open; not shown yet. */
-  pending: boolean;
-  status: TransferStatus;
-  progress: TransferProgress | null;
-  conflict: ConflictRequest | null;
 }
-
-const ENDED = new Set<TransferStatus["state"]>(["done", "cancelled", "error"]);
 
 function parentOf(path: string): string {
   const trimmed = path.replace(/\/+$/, "");
@@ -33,28 +23,12 @@ function parentOf(path: string): string {
   return i <= 0 ? "/" : trimmed.slice(0, i);
 }
 
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KiB", "MiB", "GiB", "TiB"];
-  let v = bytes / 1024;
-  let u = 0;
-  while (v >= 1024 && u < units.length - 1) {
-    v /= 1024;
-    u += 1;
-  }
-  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[u]}`;
-}
-
 function isDir(e: RemoteEntry): boolean {
   return e.kind === "dir" || e.targetIsDir;
 }
 
-function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? "" : "s"}`;
-}
-
 /** Remote file browser and transfers for one SSH session, over its SFTP channel. */
-export function FilesPanel({ sessionId }: Props) {
+export function FilesPanel({ sessionId, label }: Props) {
   const [cwd, setCwd] = useState<string | null>(null);
   const [home, setHome] = useState<string | null>(null);
   const [entries, setEntries] = useState<RemoteEntry[]>([]);
@@ -65,6 +39,7 @@ export function FilesPanel({ sessionId }: Props) {
   const [pathInput, setPathInput] = useState("");
   const [newFolder, setNewFolder] = useState<string | null>(null);
   const [transfers, setTransfers] = useState<TransferItem[]>([]);
+  const [owner] = useState(() => crypto.randomUUID());
 
   const unlistenRef = useRef(new Map<string, () => void>());
   const loadGen = useRef(0);
@@ -210,6 +185,22 @@ export function FilesPanel({ sessionId }: Props) {
     );
   }
 
+  // The Transfers bar shows this panel's transfers; it calls back here to cancel or clear.
+  const actionsRef = useRef<{ cancel: (id: string) => void; clearFinished: () => void } | null>(null);
+  useEffect(() => {
+    actionsRef.current = { cancel: cancelTransfer, clearFinished };
+  });
+  useEffect(() => {
+    publishTransfers(owner, {
+      owner,
+      session: label,
+      items: transfers.filter((t) => !t.pending),
+      cancel: (id) => actionsRef.current?.cancel(id),
+      clearFinished: () => actionsRef.current?.clearFinished(),
+    });
+  }, [owner, label, transfers]);
+  useEffect(() => () => publishTransfers(owner, null), [owner]);
+
   function clickRow(e: MouseEvent, index: number) {
     const path = entries[index]?.path;
     if (path === undefined) return;
@@ -259,7 +250,6 @@ export function FilesPanel({ sessionId }: Props) {
   const connected = sessionId !== null;
   const ready = connected && cwd !== null;
   const conflict = transfers.find((t) => t.conflict);
-  const visible = transfers.filter((t) => !t.pending);
 
   return (
     <aside className="files" aria-label="Remote files">
@@ -354,75 +344,10 @@ export function FilesPanel({ sessionId }: Props) {
         )}
       </div>
 
-      {visible.length > 0 && (
-        <div className="transfers">
-          <div className="transfers-head">
-            <span>Transfers</span>
-            <button type="button" className="link" onClick={clearFinished}>
-              Clear finished
-            </button>
-          </div>
-          <ul>
-            {visible.map((t) => (
-              <TransferRow key={t.id} item={t} onCancel={() => cancelTransfer(t.id)} />
-            ))}
-          </ul>
-        </div>
-      )}
-
       {conflict?.conflict && (
         <ConflictDialog request={conflict.conflict} onAnswer={(d) => answerConflict(conflict.id, d)} />
       )}
     </aside>
-  );
-}
-
-function TransferRow({ item, onCancel }: { item: TransferItem; onCancel: () => void }) {
-  const { status, progress } = item;
-  const ended = ENDED.has(status.state);
-  let detail: string;
-  switch (status.state) {
-    case "scanning":
-      detail = "Preparing…";
-      break;
-    case "running":
-      detail = progress
-        ? `${progress.filesDone}/${progress.filesTotal} files · ${formatSize(progress.bytesDone)} of ${formatSize(progress.bytesTotal)}`
-        : `${plural(status.filesTotal, "file")} · ${formatSize(status.bytesTotal)}`;
-      break;
-    case "done":
-      detail =
-        `Done: ${plural(status.files, "file")}` +
-        (status.skippedCount > 0 ? `, ${status.skippedCount} skipped (${status.skipped.join(", ")}${status.skippedCount > status.skipped.length ? ", …" : ""})` : "");
-      break;
-    case "cancelled":
-      detail = "Cancelled";
-      break;
-    case "error":
-      detail = status.message;
-      break;
-  }
-  const total = progress?.bytesTotal ?? 0;
-  return (
-    <li className={`transfer transfer-${status.state}`}>
-      <div className="transfer-line">
-        <span className="transfer-label" title={item.label}>
-          {item.label}
-        </span>
-        {!ended && (
-          <button type="button" className="link" onClick={onCancel} aria-label={`Cancel ${item.label}`}>
-            Cancel
-          </button>
-        )}
-      </div>
-      {status.state === "running" && (
-        <progress value={total > 0 ? progress?.bytesDone : undefined} max={total > 0 ? total : undefined} />
-      )}
-      <div className="transfer-detail" title={progress?.current}>
-        {detail}
-        {status.state === "running" && progress?.current ? ` · ${progress.current}` : ""}
-      </div>
-    </li>
   );
 }
 
