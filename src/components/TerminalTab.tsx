@@ -88,6 +88,12 @@ export function TerminalTab({ connection, active, onState }: Props) {
       if (s.error.kind === "secret_required") setSecretPrompt({ kind: "password", message: null });
       else if (s.error.kind === "passphrase_required")
         setSecretPrompt({ kind: "passphrase", message: s.error.message });
+      // A rejected password (saved or typed) is asked for again rather than retried as is.
+      else if (s.error.kind === "auth_failed" && connRef.current.authMethod === "password")
+        setSecretPrompt({
+          kind: "password",
+          message: `The server rejected the password for "${connRef.current.username}". Check it and try again.`,
+        });
     }
     if (s.state === "closed" || s.state === "error") {
       termRef.current?.write(`\r\n\x1b[90m[${s.state === "closed" ? "disconnected" : "connection failed"}]\x1b[0m\r\n`);
