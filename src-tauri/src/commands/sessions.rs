@@ -1,6 +1,6 @@
-//! Session commands (SSH terminals and RDP desktops). Output and status flow back as
-//! events (see session/); RDP frames come back over the channel passed to
-//! `open_rdp_session`.
+//! Session commands (SSH terminals, RDP and VNC desktops). Output and status flow back
+//! as events (see session/); desktop frames come back over the channel passed to
+//! `open_rdp_session` / `open_vnc_session`.
 
 use std::sync::Arc;
 
@@ -10,13 +10,15 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::AppState;
-use crate::db::models::Protocol;
+use crate::db::models::{Connection, Protocol};
 use crate::db::repo;
 use crate::error::{AppError, AppResult};
 use crate::rdp::input::{InputEvent, MAX_EVENTS};
 use crate::rdp::{RdpParams, clamp_desktop_size};
 use crate::secrets::connection_account;
 use crate::session::{EventSink, OpenParams};
+use crate::vnc::input::{InputEvent as VncInputEvent, MAX_EVENTS as VNC_MAX_EVENTS};
+use crate::vnc::{self, VncParams};
 
 /// Largest single input write accepted from the frontend (a big paste).
 const MAX_INPUT_BYTES: usize = 1 << 20;
@@ -50,13 +52,7 @@ pub async fn open_ssh_session(
             connection.protocol.as_str()
         )));
     }
-    let secret = match secret.filter(|s| !s.is_empty()) {
-        Some(s) => Some(s),
-        None if secret_ref.is_some() && connection.auth_method.stores_secret() => {
-            state.secrets.get(&connection_account(&connection.id))?
-        }
-        None => None,
-    };
+    let secret = resolve_secret(&state, &connection, secret_ref.is_some(), secret)?;
     let events: Arc<dyn EventSink> = Arc::new(app);
     state.sessions.open_ssh(
         events,
@@ -97,13 +93,7 @@ pub async fn open_rdp_session(
             connection.protocol.as_str()
         )));
     }
-    let secret = match secret.filter(|s| !s.is_empty()) {
-        Some(s) => Some(s),
-        None if secret_ref.is_some() && connection.auth_method.stores_secret() => {
-            state.secrets.get(&connection_account(&connection.id))?
-        }
-        None => None,
-    };
+    let secret = resolve_secret(&state, &connection, secret_ref.is_some(), secret)?;
     let (width, height) = clamp_desktop_size(width, height);
     let events: Arc<dyn EventSink> = Arc::new(app);
     state.sessions.open_rdp(
@@ -118,6 +108,90 @@ pub async fn open_rdp_session(
             frames: Box::new(move |msg| frames.send(InvokeResponseBody::Raw(msg)).is_ok()),
         },
     )
+}
+
+/// Starts a VNC session for a saved connection; like `open_rdp_session`. `width` and
+/// `height` are the tab's size: the desktop follows it if the server supports resizing.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn open_vnc_session(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: String,
+    connection_id: String,
+    width: u32,
+    height: u32,
+    secret: Option<Zeroizing<String>>,
+    frames: Channel<InvokeResponseBody>,
+) -> AppResult<()> {
+    let id = parse_id(&session_id)?;
+    let (connection, secret_ref) = {
+        let conn = state.db.lock()?;
+        repo::get_connection_with_ref(&conn, &connection_id)?
+    };
+    if connection.protocol != Protocol::Vnc {
+        return Err(AppError::InvalidInput(format!(
+            "{} connections cannot open a VNC desktop",
+            connection.protocol.as_str()
+        )));
+    }
+    let secret = resolve_secret(&state, &connection, secret_ref.is_some(), secret)?;
+    let (width, height) = vnc::clamp_desktop_size(width, height);
+    let events: Arc<dyn EventSink> = Arc::new(app);
+    state.sessions.open_vnc(
+        events,
+        state.db.clone(),
+        VncParams {
+            id,
+            connection,
+            secret,
+            width,
+            height,
+            frames: Box::new(move |msg| frames.send(InvokeResponseBody::Raw(msg)).is_ok()),
+        },
+    )
+}
+
+/// A password typed at a prompt wins; otherwise the stored one, if any.
+fn resolve_secret(
+    state: &AppState,
+    connection: &Connection,
+    has_ref: bool,
+    typed: Option<Zeroizing<String>>,
+) -> AppResult<Option<Zeroizing<String>>> {
+    match typed.filter(|s| !s.is_empty()) {
+        Some(s) => Ok(Some(s)),
+        None if has_ref && connection.auth_method.stores_secret() => {
+            state.secrets.get(&connection_account(&connection.id))
+        }
+        None => Ok(None),
+    }
+}
+
+/// Keyboard and mouse input for a VNC session.
+#[tauri::command]
+pub fn vnc_input(
+    state: State<'_, AppState>,
+    session_id: String,
+    events: Vec<VncInputEvent>,
+) -> AppResult<()> {
+    if events.len() > VNC_MAX_EVENTS {
+        return Err(AppError::InvalidInput("too many input events".into()));
+    }
+    state.sessions.vnc_input(parse_id(&session_id)?, events)
+}
+
+/// Asks the server to resize the remote desktop (needs ExtendedDesktopSize support).
+#[tauri::command]
+pub fn vnc_resize(
+    state: State<'_, AppState>,
+    session_id: String,
+    width: u32,
+    height: u32,
+) -> AppResult<()> {
+    state
+        .sessions
+        .vnc_resize(parse_id(&session_id)?, width, height)
 }
 
 /// Keyboard and mouse input for an RDP session.

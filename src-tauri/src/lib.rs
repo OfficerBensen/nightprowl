@@ -9,6 +9,7 @@ mod secrets;
 mod session;
 mod sftp;
 mod ssh;
+mod tls;
 mod vnc;
 
 pub use error::AppError;
@@ -61,6 +62,9 @@ pub fn run() {
             session_cmd::open_rdp_session,
             session_cmd::rdp_input,
             session_cmd::rdp_resize,
+            session_cmd::open_vnc_session,
+            session_cmd::vnc_input,
+            session_cmd::vnc_resize,
             session_cmd::session_input,
             session_cmd::session_resize,
             session_cmd::close_session,

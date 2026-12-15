@@ -1,1 +1,679 @@
-//! VNC client; crate chosen in Phase 6.
+//! VNC client: our own RFB implementation (see rfb.rs for why not a crate: none offered
+//! VeNCrypt with our certificate policy). One tokio task per session, started by
+//! `SessionManager::open_vnc`.
+//!
+//! Security: VeNCrypt with an X.509 subtype (X509Vnc, X509Plain or X509None) is used
+//! whenever the server offers it. The server's certificate goes through the same check
+//! as RDP's (crate::tls): OS-trusted, pinned, or confirmed by the user, before any
+//! password is sent. Anonymous TLS (TLSVnc etc.) cannot verify the server and is not
+//! used. Plain VNC authentication (DES, unencrypted session) or no authentication is
+//! allowed only when the connection's profile is Legacy ("Allow unencrypted"), and the
+//! tab then shows a warning.
+//!
+//! Active session: a reader task decodes server messages into an RGBx framebuffer and
+//! sends damaged regions over the frame channel (rdp/frames.rs format) after each
+//! framebuffer update. The session task requests the next update at most every
+//! `FRAME_INTERVAL` and turns input and resizes into client messages.
+
+mod auth;
+mod decode;
+pub mod input;
+#[cfg(test)]
+mod integration;
+mod rfb;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Serialize;
+use tokio::io::{AsyncReadExt, BufReader, ReadHalf};
+use tokio::net::TcpStream;
+use tokio::sync::mpsc;
+use tokio::time::Instant;
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+use crate::db::Db;
+use crate::db::models::{AuthMethod, Connection, CryptoProfile};
+use crate::db::tls_certs::Service;
+use crate::rdp::FrameSink;
+use crate::rdp::frames::{self, DirtyRegion};
+use crate::session::{Emitter, HostKeyReply, SessionStatus};
+use crate::ssh::client::SessionError;
+use crate::tls;
+use decode::{Framebuffer, Wire, Zrle, protocol};
+use input::{InputEvent, InputState};
+use rfb::{BoxStream, Screen, Version, encoding, security, vencrypt};
+
+const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Each handshake phase; the certificate prompt is not counted.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Shortest gap between framebuffer update requests (~60 per second).
+const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+
+/// Desktop sizes accepted from the frontend for resize requests.
+pub fn clamp_desktop_size(width: u32, height: u32) -> (u16, u16) {
+    let max = u32::from(decode::MAX_DIM);
+    let w = width.clamp(64, max);
+    let h = height.clamp(64, max);
+    (
+        u16::try_from(w).unwrap_or(decode::MAX_DIM),
+        u16::try_from(h).unwrap_or(decode::MAX_DIM),
+    )
+}
+
+pub enum VncCmd {
+    Input(Vec<InputEvent>),
+    Resize { width: u16, height: u16 },
+    Close,
+}
+
+pub struct VncParams {
+    pub id: Uuid,
+    pub connection: Connection,
+    pub secret: Option<Zeroizing<String>>,
+    /// The tab's size; the desktop is resized to it if the server allows.
+    pub width: u16,
+    pub height: u16,
+    pub frames: FrameSink,
+}
+
+/// Security of the established session, for the tab's info panel and the log.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VncInfo {
+    /// e.g. "VeNCrypt X509Vnc", "VNC authentication", "None".
+    pub security: String,
+    /// False for plain VNC: the session (and with "None", access) is unprotected.
+    pub encrypted: bool,
+    pub rfb_version: &'static str,
+    pub tls_version: Option<String>,
+    pub tls_cipher_suite: Option<String>,
+    pub certificate_fingerprint: Option<String>,
+    pub certificate_subject: Option<String>,
+    /// "system" or "pinned", as for RDP.
+    pub certificate_trust: Option<&'static str>,
+    pub desktop_name: String,
+    pub width: u16,
+    pub height: u16,
+}
+
+struct Connected {
+    stream: BoxStream,
+    init: rfb::ServerInit,
+    info: VncInfo,
+}
+
+fn net_error(what: &str, e: &std::io::Error) -> SessionError {
+    SessionError::new("network", format!("{what}: {e}"))
+}
+
+async fn timed<T>(fut: impl Future<Output = Result<T, SessionError>>) -> Result<T, SessionError> {
+    tokio::time::timeout(HANDSHAKE_TIMEOUT, fut)
+        .await
+        .map_err(|_| SessionError::new("network", "the server did not respond in time"))?
+}
+
+struct Ctx<'a> {
+    emit: &'a Emitter,
+    reply: &'a HostKeyReply,
+    db: &'a Db,
+    conn: &'a Connection,
+    secret: Option<&'a Zeroizing<String>>,
+}
+
+async fn connect(ctx: &Ctx<'_>) -> Result<Connected, SessionError> {
+    if !matches!(
+        ctx.conn.auth_method,
+        AuthMethod::Password | AuthMethod::None
+    ) {
+        return Err(SessionError::new(
+            "unsupported",
+            "VNC connections use a password or no authentication",
+        ));
+    }
+    // With Legacy, an offer of VeNCrypt without X.509 is retried once using the
+    // server's unencrypted method instead.
+    match attempt(ctx, false).await? {
+        Some(c) => Ok(c),
+        None => attempt(ctx, true)
+            .await?
+            .ok_or_else(|| protocol("the server offered VeNCrypt again")),
+    }
+}
+
+/// One connection attempt. `Ok(None)`: retry without VeNCrypt.
+async fn attempt(ctx: &Ctx<'_>, skip_vencrypt: bool) -> Result<Option<Connected>, SessionError> {
+    let conn = ctx.conn;
+    let allow_insecure = conn.crypto_profile == CryptoProfile::Legacy;
+    let tcp = tokio::time::timeout(
+        TCP_CONNECT_TIMEOUT,
+        TcpStream::connect((conn.host.as_str(), conn.port)),
+    )
+    .await
+    .map_err(|_| SessionError::new("network", "the connection timed out"))?
+    .map_err(|e| net_error("could not connect", &e))?;
+    let _ = tcp.set_nodelay(true);
+    let mut stream: BoxStream = Box::new(tcp);
+
+    let (version, offered) = timed(async {
+        let v = rfb::handshake_version(&mut stream).await?;
+        let types = rfb::read_security_types(&mut stream, v).await?;
+        Ok((v, types))
+    })
+    .await?;
+    let chosen = rfb::choose_security(&offered, allow_insecure, skip_vencrypt)?;
+    if version != Version::V3_3 {
+        rfb::send(&mut stream, &[chosen]).await?;
+    }
+
+    let mut tls_info = None;
+    let security_name;
+    if chosen == security::VENCRYPT {
+        let subtypes = timed(rfb::vencrypt_subtypes(&mut stream)).await?;
+        let Some(subtype) = rfb::choose_vencrypt(&subtypes, !conn.username.is_empty()) else {
+            let fallback = offered
+                .iter()
+                .any(|t| [security::VNC_AUTH, security::NONE].contains(t));
+            if allow_insecure && fallback {
+                tracing::info!(host = %conn.host, port = conn.port, "vnc: no X.509 VeNCrypt subtype, retrying unencrypted");
+                return Ok(None);
+            }
+            return Err(rfb::no_x509_error(&subtypes));
+        };
+        timed(rfb::vencrypt_select(&mut stream, subtype)).await?;
+        let (tls_stream, cert) =
+            tokio::time::timeout(HANDSHAKE_TIMEOUT, tls::upgrade(stream, &conn.host))
+                .await
+                .map_err(|_| SessionError::new("network", "the server did not respond in time"))?
+                .map_err(|e| net_error("TLS handshake failed", &e))?;
+        stream = Box::new(tls_stream);
+        let trust = tls::check_certificate(
+            ctx.emit,
+            ctx.reply,
+            ctx.db,
+            Service::Vnc,
+            &conn.host,
+            conn.port,
+            &cert,
+        )
+        .await?;
+        ctx.emit.status(&SessionStatus::Authenticating);
+        timed(async {
+            match subtype {
+                vencrypt::X509_VNC => rfb::vnc_auth(&mut stream, ctx.secret).await?,
+                vencrypt::X509_PLAIN => {
+                    rfb::plain_auth(&mut stream, &conn.username, ctx.secret).await?;
+                }
+                _ => {}
+            }
+            rfb::security_result(&mut stream, version, true).await
+        })
+        .await?;
+        security_name = format!("VeNCrypt {}", vencrypt::name(subtype));
+        tls_info = Some((cert, trust));
+    } else {
+        ctx.emit.status(&SessionStatus::Authenticating);
+        let authenticated = chosen == security::VNC_AUTH;
+        timed(async {
+            if authenticated {
+                rfb::vnc_auth(&mut stream, ctx.secret).await?;
+            }
+            rfb::security_result(&mut stream, version, authenticated).await
+        })
+        .await?;
+        security_name = if authenticated {
+            "VNC authentication".to_owned()
+        } else {
+            "None".to_owned()
+        };
+    }
+
+    let init = timed(async {
+        let init = rfb::init(&mut stream).await?;
+        rfb::send(&mut stream, &rfb::set_pixel_format()).await?;
+        rfb::send(&mut stream, &rfb::set_encodings(rfb::ENCODINGS)).await?;
+        rfb::send(
+            &mut stream,
+            &rfb::update_request(false, init.width, init.height),
+        )
+        .await?;
+        Ok(init)
+    })
+    .await?;
+
+    let encrypted = tls_info.is_some();
+    let (cert, trust) = match tls_info {
+        Some((c, t)) => (Some(c), Some(t)),
+        None => (None, None),
+    };
+    let info = VncInfo {
+        security: security_name,
+        encrypted,
+        rfb_version: version.as_str(),
+        tls_version: cert.as_ref().map(|c| c.version.clone()),
+        tls_cipher_suite: cert.as_ref().map(|c| c.cipher_suite.clone()),
+        certificate_fingerprint: cert.as_ref().map(|c| c.fingerprint.clone()),
+        certificate_subject: cert.as_ref().map(|c| c.subject.clone()),
+        certificate_trust: trust,
+        desktop_name: init.name.clone(),
+        width: init.width,
+        height: init.height,
+    };
+    Ok(Some(Connected { stream, init, info }))
+}
+
+pub async fn run(
+    emit: Arc<Emitter>,
+    db: Arc<Db>,
+    params: VncParams,
+    mut rx: mpsc::UnboundedReceiver<VncCmd>,
+    host_key_reply: HostKeyReply,
+) {
+    let VncParams {
+        id,
+        connection: conn,
+        secret,
+        width,
+        height,
+        frames,
+    } = params;
+    emit.status(&SessionStatus::Connecting);
+    tracing::info!(session = %id, connection = %conn.id, host = %conn.host, port = conn.port, "vnc connecting");
+
+    let ctx = Ctx {
+        emit: &emit,
+        reply: &host_key_reply,
+        db: &db,
+        conn: &conn,
+        secret: secret.as_ref(),
+    };
+    let early_close = async {
+        loop {
+            match rx.recv().await {
+                Some(VncCmd::Close) | None => break,
+                Some(_) => {}
+            }
+        }
+    };
+    let connected = tokio::select! {
+        r = connect(&ctx) => match r {
+            Ok(c) => c,
+            Err(e) => { emit.fail(e); return; }
+        },
+        () = early_close => {
+            tracing::info!(session = %id, "vnc connect cancelled");
+            emit.status(&SessionStatus::Closed { exit_status: None });
+            return;
+        }
+    };
+    drop(secret);
+    let Connected { stream, init, info } = connected;
+    tracing::info!(
+        session = %id,
+        security = %info.security,
+        encrypted = info.encrypted,
+        rfb = info.rfb_version,
+        tls = ?info.tls_version,
+        trust = ?info.certificate_trust,
+        width = info.width,
+        height = info.height,
+        "vnc connected"
+    );
+    if !info.encrypted {
+        tracing::warn!(session = %id, "vnc session is not encrypted (Legacy profile)");
+    }
+    emit.status(&SessionStatus::Connected {
+        algorithms: None,
+        rdp: None,
+        vnc: Some(Box::new(info)),
+    });
+
+    match active_session(stream, &init, frames, &mut rx, (width, height)).await {
+        Ok(reason) => {
+            tracing::info!(session = %id, ?reason, "vnc disconnected");
+            emit.status(&SessionStatus::Closed { exit_status: None });
+        }
+        Err(e) => emit.fail(e),
+    }
+}
+
+#[derive(Debug)]
+enum EndReason {
+    User,
+    Server,
+    FrontendGone,
+}
+
+enum ReaderEvent {
+    /// A framebuffer update was fully processed.
+    UpdateDone,
+    Resized {
+        width: u16,
+        height: u16,
+    },
+    /// The server supports SetDesktopSize; its first screen.
+    Screen(Screen),
+}
+
+async fn active_session(
+    stream: BoxStream,
+    init: &rfb::ServerInit,
+    frames: FrameSink,
+    rx: &mut mpsc::UnboundedReceiver<VncCmd>,
+    wanted: (u16, u16),
+) -> Result<EndReason, SessionError> {
+    let (read_half, mut writer) = tokio::io::split(stream);
+    let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+    let mut reader = tauri::async_runtime::spawn(read_loop(
+        read_half,
+        Framebuffer::new(init.width, init.height),
+        frames,
+        ev_tx,
+    ));
+    let result = async {
+        let mut size = (init.width, init.height);
+        let mut wanted = Some(wanted);
+        let mut screen: Option<Screen> = None;
+        let mut input = InputState::default();
+        let mut last_request = Instant::now();
+        let mut next_request: Option<Instant> = None;
+        let mut full_update = false;
+        loop {
+            tokio::select! {
+                ended = &mut reader => {
+                    return match ended {
+                        Ok(r) => r,
+                        Err(e) => Err(SessionError::new("internal", format!("the VNC reader stopped: {e}"))),
+                    };
+                }
+                Some(ev) = ev_rx.recv() => match ev {
+                    ReaderEvent::UpdateDone => {
+                        next_request = Some((last_request + FRAME_INTERVAL).max(Instant::now()));
+                    }
+                    ReaderEvent::Resized { width, height } => {
+                        size = (width, height);
+                        full_update = true;
+                    }
+                    ReaderEvent::Screen(s) => {
+                        let first = screen.is_none();
+                        screen = Some(s);
+                        if first && let Some((w, h)) = wanted.take() && (w, h) != size {
+                            rfb::send(&mut writer, &rfb::set_desktop_size(w, h, s)).await?;
+                        }
+                    }
+                },
+                () = tokio::time::sleep_until(next_request.unwrap_or_else(Instant::now)), if next_request.is_some() => {
+                    next_request = None;
+                    last_request = Instant::now();
+                    rfb::send(&mut writer, &rfb::update_request(!full_update, size.0, size.1)).await?;
+                    full_update = false;
+                }
+                cmd = rx.recv() => match cmd {
+                    Some(VncCmd::Input(events)) => {
+                        let mut out = Vec::new();
+                        for ev in &events {
+                            input.apply(ev, size.0, size.1, &mut out);
+                        }
+                        if !out.is_empty() {
+                            rfb::send(&mut writer, &out).await?;
+                        }
+                    }
+                    Some(VncCmd::Resize { width, height }) => match screen {
+                        Some(s) if (width, height) != size => {
+                            rfb::send(&mut writer, &rfb::set_desktop_size(width, height, s)).await?;
+                        }
+                        Some(_) => {}
+                        // Not known (yet) whether the server can resize; remember it.
+                        None => wanted = Some((width, height)),
+                    },
+                    Some(VncCmd::Close) | None => return Ok(EndReason::User),
+                },
+            }
+        }
+    }
+    .await;
+    reader.abort();
+    result
+}
+
+/// Reads server messages until the connection ends.
+async fn read_loop(
+    read_half: ReadHalf<BoxStream>,
+    mut fb: Framebuffer,
+    frames: FrameSink,
+    events: mpsc::UnboundedSender<ReaderEvent>,
+) -> Result<EndReason, SessionError> {
+    let mut wire = Wire {
+        inner: BufReader::with_capacity(256 * 1024, read_half),
+    };
+    let mut zrle = Zrle::default();
+    let mut dirty = DirtyRegion::default();
+    if !frames(frames::size_message(fb.width, fb.height)) {
+        return Ok(EndReason::FrontendGone);
+    }
+    loop {
+        let kind = match wire.inner.read_u8().await {
+            Ok(k) => k,
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                return Ok(EndReason::Server);
+            }
+            Err(e) => return Err(net_error("connection lost", &e)),
+        };
+        match kind {
+            0 => {
+                let gone = read_update(&mut wire, &mut fb, &mut zrle, &mut dirty, &frames, &events)
+                    .await?;
+                if gone {
+                    return Ok(EndReason::FrontendGone);
+                }
+                if let Some(msg) = dirty.take_message_from(&fb.view())
+                    && !frames(msg)
+                {
+                    return Ok(EndReason::FrontendGone);
+                }
+                let _ = events.send(ReaderEvent::UpdateDone);
+            }
+            1 => {
+                // SetColourMapEntries: not used with a true-colour format; skip it.
+                let _pad = wire.u8().await?;
+                let _first = wire.u16().await?;
+                let n = wire.u16().await?;
+                wire.skip(usize::from(n) * 6).await?;
+            }
+            2 => {} // Bell
+            3 => {
+                // ServerCutText: the remote clipboard is not shared (yet); skip it
+                // without buffering it.
+                wire.skip(3).await?;
+                let len = usize::try_from(wire.u32().await?).unwrap_or(usize::MAX);
+                wire.skip(len).await?;
+            }
+            other => return Err(protocol(format!("unknown server message type {other}"))),
+        }
+    }
+}
+
+/// One FramebufferUpdate. Returns true if the frontend's channel is gone.
+async fn read_update<R: tokio::io::AsyncRead + Unpin>(
+    wire: &mut Wire<R>,
+    fb: &mut Framebuffer,
+    zrle: &mut Zrle,
+    dirty: &mut DirtyRegion,
+    frames: &FrameSink,
+    events: &mpsc::UnboundedSender<ReaderEvent>,
+) -> Result<bool, SessionError> {
+    let _pad = wire.u8().await?;
+    let count = wire.u16().await?;
+    for _ in 0..count {
+        let (x, y, w, h) = (
+            wire.u16().await?,
+            wire.u16().await?,
+            wire.u16().await?,
+            wire.u16().await?,
+        );
+        let enc = wire.i32().await?;
+        match enc {
+            encoding::RAW
+            | encoding::COPY_RECT
+            | encoding::RRE
+            | encoding::HEXTILE
+            | encoding::ZRLE => {
+                let r = fb.rect(x, y, w, h)?;
+                match enc {
+                    encoding::RAW => decode::raw(wire, fb, r).await?,
+                    encoding::COPY_RECT => decode::copy_rect(wire, fb, r).await?,
+                    encoding::RRE => decode::rre(wire, fb, r).await?,
+                    encoding::HEXTILE => decode::hextile(wire, fb, r).await?,
+                    _ => decode::zrle(wire, fb, zrle, r).await?,
+                }
+                if w > 0 && h > 0 {
+                    dirty.add_rect(r);
+                }
+            }
+            encoding::CURSOR => {
+                let msg = match decode::cursor(wire, w, h).await? {
+                    Some(rgba) => frames::pointer_rgba_message(
+                        w,
+                        h,
+                        x.min(w.saturating_sub(1)),
+                        y.min(h.saturating_sub(1)),
+                        &rgba,
+                    ),
+                    None => frames::simple_message(frames::POINTER_HIDDEN),
+                };
+                if !frames(msg) {
+                    return Ok(true);
+                }
+            }
+            encoding::DESKTOP_SIZE => {
+                if resize(fb, dirty, frames, events, w, h)? {
+                    return Ok(true);
+                }
+            }
+            encoding::EXTENDED_DESKTOP_SIZE => {
+                let screens = wire.u8().await?;
+                wire.skip(3).await?;
+                let mut first = None;
+                for i in 0..screens {
+                    let id = wire.u32().await?;
+                    wire.skip(8).await?;
+                    let flags = wire.u32().await?;
+                    if i == 0 {
+                        first = Some(Screen { id, flags });
+                    }
+                }
+                // x is the reason (1: our request), y the status (0: success).
+                if x == 1 && y != 0 {
+                    tracing::info!(status = y, "vnc server refused the desktop size");
+                }
+                if let Some(s) = first {
+                    let _ = events.send(ReaderEvent::Screen(s));
+                }
+                if (w, h) != (fb.width, fb.height) && resize(fb, dirty, frames, events, w, h)? {
+                    return Ok(true);
+                }
+            }
+            encoding::LAST_RECT => break,
+            encoding::DESKTOP_NAME => {
+                let _ = rfb::read_reason(wire).await?;
+            }
+            other => {
+                return Err(protocol(format!(
+                    "the server used encoding {other}, which was not offered"
+                )));
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// New framebuffer size. Returns true if the frontend's channel is gone.
+fn resize(
+    fb: &mut Framebuffer,
+    dirty: &mut DirtyRegion,
+    frames: &FrameSink,
+    events: &mpsc::UnboundedSender<ReaderEvent>,
+    width: u16,
+    height: u16,
+) -> Result<bool, SessionError> {
+    rfb::check_size(width, height)?;
+    *fb = Framebuffer::new(width, height);
+    dirty.clear();
+    tracing::info!(width, height, "vnc desktop resized");
+    let _ = events.send(ReaderEvent::Resized { width, height });
+    Ok(!frames(frames::size_message(width, height)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_size_is_clamped() {
+        assert_eq!(clamp_desktop_size(10, 100_000), (64, 8192));
+    }
+
+    /// A scripted server: VNC auth, one raw rect, then a close.
+    #[tokio::test]
+    async fn reader_decodes_an_update_and_reports_the_end() {
+        let (client, mut server) = tokio::io::duplex(64 * 1024);
+        let stream: BoxStream = Box::new(client);
+        let (read_half, _write_half) = tokio::io::split(stream);
+        let sent: Arc<std::sync::Mutex<Vec<Vec<u8>>>> = Arc::default();
+        let sink = sent.clone();
+        let frames: FrameSink = Box::new(move |m| {
+            sink.lock().unwrap().push(m);
+            true
+        });
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let reader = tokio::spawn(read_loop(read_half, Framebuffer::new(4, 2), frames, tx));
+
+        use tokio::io::AsyncWriteExt;
+        // FramebufferUpdate with 2 rects: raw 1x1 at (1,1), and a desktop resize to 2x2.
+        let mut m = vec![0, 0, 0, 2];
+        m.extend_from_slice(&[0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0]);
+        m.extend_from_slice(&[10, 20, 30, 0]);
+        m.extend_from_slice(&[0, 0, 0, 0, 0, 2, 0, 2]);
+        m.extend_from_slice(&encoding::DESKTOP_SIZE.to_be_bytes());
+        // Bell, then a clipboard message that is skipped.
+        m.extend_from_slice(&[2, 3, 0, 0, 0, 0, 0, 0, 3, b'a', b'b', b'c']);
+        server.write_all(&m).await.unwrap();
+        drop(server);
+
+        assert!(matches!(reader.await.unwrap(), Ok(EndReason::Server)));
+        assert!(matches!(
+            rx.recv().await,
+            Some(ReaderEvent::Resized {
+                width: 2,
+                height: 2
+            })
+        ));
+        assert!(matches!(rx.recv().await, Some(ReaderEvent::UpdateDone)));
+        let sent = sent.lock().unwrap();
+        // Initial size, then the resize. The raw rect was dropped with the old framebuffer.
+        assert_eq!(sent[0], frames::size_message(4, 2));
+        assert_eq!(sent[1], frames::size_message(2, 2));
+        assert_eq!(sent.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn reader_rejects_rects_outside_the_desktop() {
+        let (client, mut server) = tokio::io::duplex(1024);
+        let stream: BoxStream = Box::new(client);
+        let (read_half, _write_half) = tokio::io::split(stream);
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let reader = tokio::spawn(read_loop(
+            read_half,
+            Framebuffer::new(4, 2),
+            Box::new(|_| true),
+            tx,
+        ));
+        use tokio::io::AsyncWriteExt;
+        let mut m = vec![0, 0, 0, 1];
+        m.extend_from_slice(&[0, 3, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0]);
+        server.write_all(&m).await.unwrap();
+        let err = reader.await.unwrap().unwrap_err();
+        assert_eq!(err.kind, "protocol");
+    }
+}

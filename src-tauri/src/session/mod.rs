@@ -6,8 +6,9 @@
 //! - `session:{id}:hostkey` — `HostKeyRequest`, answered with `answer_host_key`
 //! - `session:{id}:data`    — terminal output as a UTF-8 string (SSH)
 //!
-//! RDP sessions (see rdp/) use the same status and host-key events (the "host key" is
-//! the server's TLS certificate); their frames go over a Tauri channel instead.
+//! RDP and VNC sessions (see rdp/, vnc/) use the same status and host-key events (the
+//! "host key" is the server's TLS certificate); their frames go over a Tauri channel
+//! instead.
 //!
 //! Terminal output and frames are forwarded only; they are never logged.
 //!
@@ -34,6 +35,7 @@ use crate::db::models::Connection;
 use crate::error::{AppError, AppResult};
 use crate::rdp::{self, RdpCmd, RdpInfo, RdpParams, input::InputEvent};
 use crate::ssh::client::{self, ClientHandler, HostKeyGate, NegotiatedAlgorithms, SessionError};
+use crate::vnc::{self, VncCmd, VncInfo, VncParams};
 use utf8::Utf8Decoder;
 
 /// Where session events go. Implemented by the Tauri app handle; tests can capture.
@@ -62,6 +64,8 @@ pub enum SessionStatus {
         algorithms: Option<NegotiatedAlgorithms>,
         /// RDP only.
         rdp: Option<Box<RdpInfo>>,
+        /// VNC only.
+        vnc: Option<Box<VncInfo>>,
     },
     #[serde(rename_all = "camelCase")]
     Closed {
@@ -96,6 +100,9 @@ enum Control {
     },
     Rdp {
         tx: mpsc::UnboundedSender<RdpCmd>,
+    },
+    Vnc {
+        tx: mpsc::UnboundedSender<VncCmd>,
     },
 }
 
@@ -191,6 +198,46 @@ impl SessionManager {
         Ok(())
     }
 
+    /// Registers a VNC session and starts its task; like `open_ssh`.
+    pub fn open_vnc(
+        self: &Arc<Self>,
+        events: Arc<dyn EventSink>,
+        db: Arc<Db>,
+        params: VncParams,
+    ) -> AppResult<()> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let host_key_reply = self.register(params.id, Control::Vnc { tx })?;
+        let manager = Arc::clone(self);
+        tauri::async_runtime::spawn(async move {
+            let id = params.id;
+            let emit = Arc::new(Emitter { events, id });
+            vnc::run(emit, db, params, rx, host_key_reply).await;
+            manager.remove(id);
+        });
+        Ok(())
+    }
+
+    fn vnc_send(&self, id: Uuid, cmd: VncCmd) -> AppResult<()> {
+        let map = self.sessions.lock().map_err(|_| lock_err())?;
+        let entry = map
+            .get(&id)
+            .ok_or_else(|| AppError::NotFound(format!("session {id}")))?;
+        let Control::Vnc { tx } = &entry.control else {
+            return Err(AppError::InvalidInput("not a VNC session".into()));
+        };
+        tx.send(cmd)
+            .map_err(|_| AppError::NotFound(format!("session {id} has ended")))
+    }
+
+    pub fn vnc_input(&self, id: Uuid, events: Vec<vnc::input::InputEvent>) -> AppResult<()> {
+        self.vnc_send(id, VncCmd::Input(events))
+    }
+
+    pub fn vnc_resize(&self, id: Uuid, width: u32, height: u32) -> AppResult<()> {
+        let (width, height) = vnc::clamp_desktop_size(width, height);
+        self.vnc_send(id, VncCmd::Resize { width, height })
+    }
+
     fn rdp_send(&self, id: Uuid, cmd: RdpCmd) -> AppResult<()> {
         let map = self.sessions.lock().map_err(|_| lock_err())?;
         let entry = map
@@ -253,6 +300,9 @@ impl SessionManager {
                 }
                 Control::Rdp { tx } => {
                     let _ = tx.send(RdpCmd::Close);
+                }
+                Control::Vnc { tx } => {
+                    let _ = tx.send(VncCmd::Close);
                 }
             }
         }
@@ -457,6 +507,7 @@ async fn run_ssh(
     emit.status(&SessionStatus::Connected {
         algorithms,
         rdp: None,
+        vnc: None,
     });
 
     let mut decoder = Utf8Decoder::default();

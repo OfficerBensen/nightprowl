@@ -41,6 +41,12 @@ const PROFILE_LABELS: Record<CryptoProfile, string> = {
   legacy: "Legacy (insecure)",
 };
 
+/** VNC uses the profile field for one choice: whether plain (unencrypted) VNC is allowed. */
+const VNC_SECURITY_LABELS: Partial<Record<CryptoProfile, string>> = {
+  modern: "Require TLS (default)",
+  legacy: "Allow unencrypted (insecure)",
+};
+
 function toInput(c: Connection | null, folderId: string | null): ConnectionInput {
   if (!c) {
     return {
@@ -189,11 +195,9 @@ export function ConnectionEditor(props: Props) {
         <h2>{connection ? `Edit ${connection.name}` : "New connection"}</h2>
         {connection && (
           <div className="editor-actions">
-            {connection.protocol !== "vnc" && (
-              <button type="button" className="primary" disabled={busy} onClick={() => connectClicked(connection)}>
-                Connect
-              </button>
-            )}
+            <button type="button" className="primary" disabled={busy} onClick={() => connectClicked(connection)}>
+              Connect
+            </button>
             <button
               type="button"
               onClick={() => run(async () => props.onDuplicated(await ipc.duplicateConnection(connection.id)))}
@@ -356,7 +360,23 @@ export function ConnectionEditor(props: Props) {
           </label>
         )}
 
-        <label className={isSsh(form.protocol) ? "" : "span-2"}>
+        {form.protocol === "vnc" && (
+          <label>
+            Security
+            <select
+              value={form.cryptoProfile === "legacy" ? "legacy" : "modern"}
+              onChange={(e) => set("cryptoProfile", e.target.value as CryptoProfile)}
+            >
+              {Object.entries(VNC_SECURITY_LABELS).map(([p, label]) => (
+                <option key={p} value={p}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        <label className={isSsh(form.protocol) || form.protocol === "vnc" ? "" : "span-2"}>
           Tags
           <input placeholder="prod, eu" value={tagText} onChange={(e) => setTagText(e.target.value)} />
         </label>
@@ -366,6 +386,21 @@ export function ConnectionEditor(props: Props) {
             Legacy also allows CBC ciphers, SHA-1 key exchange and MACs, ssh-rsa and 1024-bit RSA host keys. Modern
             algorithms are still preferred, but a server can choose the weak ones. Use it only for old devices that
             cannot do better.
+          </p>
+        )}
+
+        {form.protocol === "vnc" && form.cryptoProfile !== "legacy" && (
+          <p className="hint span-2">
+            Connects only with VeNCrypt X.509 (TLS with a certificate, checked like an RDP certificate). Many VNC servers
+            offer only unencrypted VNC; those need "Allow unencrypted".
+          </p>
+        )}
+
+        {form.protocol === "vnc" && form.cryptoProfile === "legacy" && (
+          <p className="warning span-2" role="alert">
+            TLS is still used when the server offers it. Otherwise the session, including everything typed, crosses the
+            network unencrypted, and the password is protected only by a weak DES challenge (and only its first 8
+            characters count). Use it on a trusted network or through an SSH tunnel.
           </p>
         )}
 

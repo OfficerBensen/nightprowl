@@ -1,17 +1,18 @@
-//! TLS to the RDP server, with our own certificate policy.
+//! TLS to RDP and VNC (VeNCrypt) servers, with our own certificate policy.
 //!
-//! RDP servers usually present a self-signed certificate, so the handshake itself
+//! These servers usually present a self-signed certificate, so the handshake itself
 //! accepts any certificate (still verifying the handshake signatures) and records what
-//! was presented. The caller then decides, before CredSSP sends any credential:
+//! was presented. `check_certificate` then decides, before any credential is sent:
 //! - a certificate that chains to the OS trust store and matches the host name is
 //!   trusted as is;
-//! - anything else is checked against the pinned certificates (`db::rdp_certs`), and
+//! - anything else is checked against the pinned certificates (`db::tls_certs`), and
 //!   an unknown or changed one is shown to the user, who must accept it.
 //!
 //! Unlike ironrdp-tls, no key log is configured: TLS secrets are never written out.
 
 use std::io;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
@@ -26,6 +27,14 @@ use tokio_rustls::rustls::{
     self, ClientConfig, DigitallySignedStruct, Error as TlsError, RootCertStore, SignatureScheme,
 };
 use x509_cert::der::Decode;
+
+use crate::db::Db;
+use crate::db::known_hosts::HostKeyStatus;
+use crate::db::tls_certs::{self, Service};
+use crate::session::{Emitter, HostKeyReply};
+use crate::ssh::client::{HostKeyRequest, SessionError};
+
+const CERT_PROMPT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 /// What the server presented, and whether it chains to the OS trust store.
 pub struct PresentedCertificate {
@@ -131,7 +140,8 @@ where
         .dangerous()
         .with_custom_certificate_verifier(verifier.clone())
         .with_no_client_auth();
-    // CredSSP binds to this TLS session; resumption would skip the certificate.
+    // CredSSP binds to this TLS session, and resumption would skip the certificate
+    // (and so the trust decision below).
     config.resumption = rustls::client::Resumption::disabled();
 
     let name = ServerName::try_from(host.to_owned())
@@ -171,6 +181,77 @@ where
             .unwrap_or_default(),
     };
     Ok((tls, presented))
+}
+
+/// Decides whether to trust the server's certificate, asking the user if needed.
+/// Returns "system" (chains to the OS trust store) or "pinned".
+pub async fn check_certificate(
+    emit: &Emitter,
+    reply: &HostKeyReply,
+    db: &Db,
+    service: Service,
+    host: &str,
+    port: u16,
+    cert: &PresentedCertificate,
+) -> Result<&'static str, SessionError> {
+    if cert.platform_trusted {
+        return Ok("system");
+    }
+    let status = tls_certs::check(db, host, port, &cert.fingerprint).map_err(|e| {
+        SessionError::new(
+            "host_key_rejected",
+            format!("could not read trusted certificates: {e}"),
+        )
+    })?;
+    let (status_name, known_fingerprints) = match status {
+        HostKeyStatus::Trusted => return Ok("pinned"),
+        HostKeyStatus::Unknown => ("unknown", Vec::new()),
+        HostKeyStatus::Changed { known_fingerprints } => ("changed", known_fingerprints),
+    };
+    let changed = status_name == "changed";
+    let rx = emit.ask_host_key(
+        reply,
+        &HostKeyRequest {
+            status: status_name,
+            host: host.to_owned(),
+            port,
+            algorithm: format!("TLS certificate ({})", cert.subject),
+            fingerprint: cert.fingerprint.clone(),
+            known_fingerprints,
+        },
+    );
+    let accepted = matches!(
+        tokio::time::timeout(CERT_PROMPT_TIMEOUT, rx).await,
+        Ok(Ok(true))
+    );
+    if !accepted {
+        tracing::warn!(%host, port, fingerprint = %cert.fingerprint, changed, ?service, "certificate rejected");
+        return Err(SessionError::new(
+            "host_key_rejected",
+            if changed {
+                "the server's certificate has changed and was not accepted"
+            } else {
+                "the server's certificate was not accepted"
+            },
+        ));
+    }
+    tls_certs::trust(
+        db,
+        service,
+        host,
+        port,
+        &cert.fingerprint,
+        &cert.subject,
+        changed,
+    )
+    .map_err(|e| {
+        SessionError::new(
+            "host_key_rejected",
+            format!("could not save the certificate: {e}"),
+        )
+    })?;
+    tracing::info!(%host, port, fingerprint = %cert.fingerprint, replaced = changed, ?service, "certificate trusted");
+    Ok("pinned")
 }
 
 #[cfg(test)]

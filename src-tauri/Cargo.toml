@@ -49,6 +49,11 @@ rustls-native-certs = "0.8"
 x509-cert = { version = "0.3", default-features = false, features = ["std"] }
 # Certificate fingerprints; already in the tree through russh.
 sha2 = "0.11"
+# VNC (Phase 6): our own RFB client (vnc/). zlib for the ZRLE encoding and DES for VNC
+# authentication; both already compiled into the tree through IronRDP (sspi, picky).
+# des's zeroize feature clears the key schedule on drop.
+flate2 = "1.1"
+des = { version = "0.9", features = ["zeroize"] }
 
 [lints.rust]
 unsafe_code = "forbid"

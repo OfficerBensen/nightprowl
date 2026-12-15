@@ -28,7 +28,7 @@ Single user, local only. No cloud sync, no telemetry.
 
 \- Secrets: keyring crate (Windows Credential Manager, macOS Keychain, Linux Secret Service)
 
-\- RDP: IronRDP (later phase). VNC: decided in its phase after evaluating Rust crates
+\- RDP: IronRDP. VNC: our own RFB client in vnc/ (no crate offered VeNCrypt with our certificate policy); flate2 for ZRLE, des for VNC auth
 
 \- Smart cards: cryptoki (PKCS#11) for SSH keys on CAC/PIV cards; pcsc + ironrdp-rdpdr for RDP smart-card redirection
 
@@ -99,8 +99,9 @@ Show the negotiated algorithms in the session tab's info panel.
 \- A SessionManager holds sessions in a map keyed by UUID. Each session runs in its own tokio task.
 
 \- Terminal output goes to the frontend as Tauri events (session:{id}:data); input, resize and close are Tauri commands.
-- RDP frames go to the frontend over a Tauri Channel as raw bytes (see rdp/frames.rs), not as JSON events; status and certificate prompts use the session:{id}:* events.
-- RDP server certificates: OS-trusted ones are accepted, others are pinned on first connect (like host keys); trust is decided before CredSSP sends credentials.
+- RDP and VNC frames go to the frontend over a Tauri Channel as raw bytes (see rdp/frames.rs), not as JSON events; status and certificate prompts use the session:{id}:* events.
+- RDP and VNC (VeNCrypt) server certificates (tls.rs, db/tls_certs.rs): OS-trusted ones are accepted, others are pinned on first connect (like host keys); trust is decided before any credential is sent (CredSSP, VNC auth or Plain).
+- VNC requires VeNCrypt with an X.509 subtype by default; anonymous TLS is never used. Plain VNC auth or no auth only with the connection's Legacy profile ("Allow unencrypted"), which shows a warning in the editor and a "Not encrypted" badge on the tab.
 
 \- SFTP operations run on a separate SSH channel so transfers never block the terminal.
 
@@ -136,7 +137,7 @@ Show the negotiated algorithms in the session tab's info panel.
 
 \- \[ ] Phase 5 — RDP
 
-\- \[ ] Phase 6 — VNC + polish
+\- \[x] Phase 6 — VNC + polish
 
 \- \[ ] Phase 7 — smart cards (CAC/PIV)
 

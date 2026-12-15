@@ -136,6 +136,31 @@ export interface RdpInfo {
   height: number;
 }
 
+/** Mirrors `vnc::VncInfo`. */
+export interface VncInfo {
+  /** e.g. "VeNCrypt X509Vnc", "VNC authentication", "None". */
+  security: string;
+  /** False for plain VNC (allowed only with the "Allow unencrypted" setting). */
+  encrypted: boolean;
+  rfbVersion: string;
+  tlsVersion: string | null;
+  tlsCipherSuite: string | null;
+  certificateFingerprint: string | null;
+  certificateSubject: string | null;
+  certificateTrust: "system" | "pinned" | null;
+  desktopName: string;
+  width: number;
+  height: number;
+}
+
+/** Mirrors `vnc::input::InputEvent`: like RDP's, but keys are X11 keysyms. */
+export type VncInputEvent =
+  | { type: "mouseMove"; x: number; y: number }
+  | { type: "mouseButton"; button: number; down: boolean }
+  | { type: "wheel"; vertical: boolean; delta: number }
+  | { type: "key"; keysym: number; down: boolean }
+  | { type: "releaseAll" };
+
 /** Mirrors `rdp::input::InputEvent`. */
 export type RdpInputEvent =
   | { type: "mouseMove"; x: number; y: number }
@@ -149,7 +174,7 @@ export type SessionStatus =
   | { state: "connecting" }
   | { state: "hostKey" }
   | { state: "authenticating" }
-  | { state: "connected"; algorithms: NegotiatedAlgorithms | null; rdp: RdpInfo | null }
+  | { state: "connected"; algorithms: NegotiatedAlgorithms | null; rdp: RdpInfo | null; vnc: VncInfo | null }
   | { state: "closed"; exitStatus: number | null }
   | { state: "error"; error: SessionError };
 
@@ -273,6 +298,18 @@ export const ipc = {
   rdpInput: (sessionId: string, events: RdpInputEvent[]) => invoke<null>("rdp_input", { sessionId, events }),
   rdpResize: (sessionId: string, width: number, height: number) =>
     invoke<null>("rdp_resize", { sessionId, width, height }),
+  /** Starts a VNC session; like `openRdpSession`. */
+  openVncSession: (
+    sessionId: string,
+    connectionId: string,
+    width: number,
+    height: number,
+    secret: string | null,
+    frames: Channel<ArrayBuffer>,
+  ) => invoke<null>("open_vnc_session", { sessionId, connectionId, width, height, secret, frames }),
+  vncInput: (sessionId: string, events: VncInputEvent[]) => invoke<null>("vnc_input", { sessionId, events }),
+  vncResize: (sessionId: string, width: number, height: number) =>
+    invoke<null>("vnc_resize", { sessionId, width, height }),
   sessionInput: (sessionId: string, data: string) => invoke<null>("session_input", { sessionId, data }),
   sessionResize: (sessionId: string, cols: number, rows: number) =>
     invoke<null>("session_resize", { sessionId, cols, rows }),

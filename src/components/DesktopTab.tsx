@@ -10,16 +10,49 @@ import {
   type RdpInputEvent,
   type SessionState,
   type SessionStatus,
+  type VncInfo,
+  type VncInputEvent,
 } from "../lib/ipc";
+import { KEYSYM_ALT_L, KEYSYM_CONTROL_L, KEYSYM_DELETE, keysymFor } from "../lib/keysyms";
 import { SCANCODES, SC_ALT, SC_CONTROL, SC_DELETE } from "../lib/scancodes";
 import { HostKeyDialog, SecretDialog } from "./SessionDialogs";
 
+export type DesktopProtocol = "rdp" | "vnc";
+
 interface Props {
+  protocol: DesktopProtocol;
   connection: Connection;
   active: boolean;
   onState: (state: SessionState) => void;
   onClose: () => void;
 }
+
+type InputEvent = RdpInputEvent | VncInputEvent;
+
+/** Per-protocol commands. Pointer and wheel events are the same for both; keys differ. */
+const BACKEND = {
+  rdp: {
+    open: ipc.openRdpSession,
+    input: (id: string, events: InputEvent[]) => ipc.rdpInput(id, events as RdpInputEvent[]),
+    resize: ipc.rdpResize,
+  },
+  vnc: {
+    open: ipc.openVncSession,
+    input: (id: string, events: InputEvent[]) => ipc.vncInput(id, events as VncInputEvent[]),
+    resize: ipc.vncResize,
+  },
+} as const;
+
+const CTRL_ALT_DEL: Record<DesktopProtocol, InputEvent[]> = {
+  rdp: [SC_CONTROL, SC_ALT, SC_DELETE, -SC_DELETE, -SC_ALT, -SC_CONTROL].map((k) => ({
+    type: "key",
+    scancode: Math.abs(k),
+    down: k > 0,
+  })),
+  vnc: [KEYSYM_CONTROL_L, KEYSYM_ALT_L, KEYSYM_DELETE, -KEYSYM_DELETE, -KEYSYM_ALT_L, -KEYSYM_CONTROL_L].map(
+    (k) => ({ type: "key", keysym: Math.abs(k), down: k > 0 }),
+  ),
+};
 
 const STATE_TEXT: Record<SessionState, string> = {
   connecting: "Connecting…",
@@ -32,7 +65,7 @@ const STATE_TEXT: Record<SessionState, string> = {
 
 /** Wait this long after the tab stops resizing before asking the server for a new desktop size. */
 const RESIZE_DEBOUNCE_MS = 400;
-/** RDP wheel units per notch. */
+/** Wheel units per notch (RDP's; the VNC backend turns notches into button clicks). */
 const WHEEL_NOTCH = 120;
 
 /** Message types on the frame channel (src-tauri/src/rdp/frames.rs). */
@@ -49,8 +82,8 @@ function desktopSize(el: HTMLElement): { width: number; height: number } {
   return { width, height };
 }
 
-/** One RDP desktop on a canvas. Frames arrive as binary messages; input is batched once per animation frame. */
-export function RdpTab({ connection, active, onState, onClose }: Props) {
+/** One RDP or VNC desktop on a canvas. Frames arrive as binary messages; input is batched once per animation frame. */
+export function DesktopTab({ protocol, connection, active, onState, onClose }: Props) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sessionRef = useRef<{ id: string; unlisten: () => void } | null>(null);
@@ -58,12 +91,14 @@ export function RdpTab({ connection, active, onState, onClose }: Props) {
   const genRef = useRef(0);
   const connRef = useRef(connection);
   const onStateRef = useRef(onState);
-  const queueRef = useRef<RdpInputEvent[]>([]);
+  const queueRef = useRef<InputEvent[]>([]);
+  /** VNC: the keysym sent for each held physical key, so the release matches the press. */
+  const heldRef = useRef(new Map<string, number>());
   const flushScheduledRef = useRef(false);
   const wheelRef = useRef({ x: 0, y: 0 });
 
   const [status, setStatus] = useState<SessionStatus>({ state: "connecting" });
-  const [info, setInfo] = useState<RdpInfo | null>(null);
+  const [info, setInfo] = useState<{ rdp: RdpInfo | null; vnc: VncInfo | null } | null>(null);
   const [hostKey, setHostKey] = useState<HostKeyRequest | null>(null);
   const [secretPrompt, setSecretPrompt] = useState<string | null | false>(false);
   const [showInfo, setShowInfo] = useState(false);
@@ -78,6 +113,7 @@ export function RdpTab({ connection, active, onState, onClose }: Props) {
     genRef.current += 1;
     connectedRef.current = false;
     queueRef.current = [];
+    heldRef.current.clear();
     const s = sessionRef.current;
     sessionRef.current = null;
     if (s) {
@@ -90,9 +126,11 @@ export function RdpTab({ connection, active, onState, onClose }: Props) {
     setStatus(s);
     onStateRef.current(s.state);
     connectedRef.current = s.state === "connected";
+    // Focus the viewport so R / Enter work (unless a dialog takes focus instead).
+    if (s.state === "closed" || s.state === "error") requestAnimationFrame(() => viewportRef.current?.focus());
     if (s.state !== "hostKey") setHostKey(null);
     if (s.state === "connected") {
-      setInfo(s.rdp);
+      setInfo({ rdp: s.rdp, vnc: s.vnc });
       canvasRef.current?.focus();
     } else if (s.state === "error") {
       if (s.error.kind === "secret_required") setSecretPrompt(null);
@@ -180,16 +218,17 @@ export function RdpTab({ connection, active, onState, onClose }: Props) {
       };
       const { width, height } = desktopSize(viewport);
       try {
-        await ipc.openRdpSession(id, connRef.current.id, width, height, secret, frames);
+        await BACKEND[protocol].open(id, connRef.current.id, width, height, secret, frames);
       } catch (e) {
         if (sessionRef.current?.id === id)
           applyStatus({ state: "error", error: { kind: "invalid", message: errorMessage(e) } });
       }
     },
-    [applyStatus, drawMessage, endSession],
+    [applyStatus, drawMessage, endSession, protocol],
   );
 
-  const send = useCallback((events: RdpInputEvent[]) => {
+  const send = useCallback(
+    (events: InputEvent[]) => {
     const s = sessionRef.current;
     if (!s || !connectedRef.current) return;
     const q = queueRef.current;
@@ -208,9 +247,11 @@ export function RdpTab({ connection, active, onState, onClose }: Props) {
       queueRef.current = [];
       // The backend accepts at most 256 events per call.
       for (let i = 0; cur && i < queue.length; i += 256)
-        void ipc.rdpInput(cur.id, queue.slice(i, i + 256)).catch(() => undefined);
+        void BACKEND[protocol].input(cur.id, queue.slice(i, i + 256)).catch(() => undefined);
     });
-  }, []);
+    },
+    [protocol],
+  );
 
   // Connect once (or ask for the password first); follow the viewport size.
   useEffect(() => {
@@ -227,7 +268,7 @@ export function RdpTab({ connection, active, onState, onClose }: Props) {
         const s = sessionRef.current;
         if (!s || !connectedRef.current || viewport.offsetParent === null) return;
         const { width, height } = desktopSize(viewport);
-        void ipc.rdpResize(s.id, width, height).catch(() => undefined);
+        void BACKEND[protocol].resize(s.id, width, height).catch(() => undefined);
       }, RESIZE_DEBOUNCE_MS);
     });
     observer.observe(viewport);
@@ -236,7 +277,7 @@ export function RdpTab({ connection, active, onState, onClose }: Props) {
       observer.disconnect();
       endSession();
     };
-  }, [connect, endSession]);
+  }, [connect, endSession, protocol]);
 
   useEffect(() => {
     if (!active) return;
@@ -257,7 +298,7 @@ export function RdpTab({ connection, active, onState, onClose }: Props) {
   function onPointer(e: PointerEvent<HTMLCanvasElement>, down: boolean | null) {
     const p = position(e);
     if (!p) return;
-    const events: RdpInputEvent[] = [{ type: "mouseMove", ...p }];
+    const events: InputEvent[] = [{ type: "mouseMove", ...p }];
     if (down !== null) {
       e.preventDefault();
       if (down) {
@@ -275,7 +316,7 @@ export function RdpTab({ connection, active, onState, onClose }: Props) {
     const acc = wheelRef.current;
     acc.y += (-e.deltaY * scale * WHEEL_NOTCH) / 100;
     acc.x += (e.deltaX * scale * WHEEL_NOTCH) / 100;
-    const events: RdpInputEvent[] = [];
+    const events: InputEvent[] = [];
     for (const vertical of [true, false]) {
       const key = vertical ? "y" : "x";
       while (Math.abs(acc[key]) >= 1) {
@@ -288,22 +329,42 @@ export function RdpTab({ connection, active, onState, onClose }: Props) {
   }
 
   function onKey(e: KeyboardEvent<HTMLCanvasElement>, down: boolean) {
-    const scancode = SCANCODES[e.code];
-    if (scancode === undefined) return;
+    if (protocol === "rdp") {
+      const scancode = SCANCODES[e.code];
+      if (scancode === undefined) return;
+      e.preventDefault();
+      send([{ type: "key", scancode, down }]);
+      return;
+    }
+    if (e.nativeEvent.isComposing) return;
+    const held = heldRef.current;
+    // The release uses the press's keysym: Shift may have been let go in between ("A" down, "a" up).
+    const keysym = down ? keysymFor(e) : (held.get(e.code) ?? keysymFor(e));
+    if (keysym === null) return;
     e.preventDefault();
-    send([{ type: "key", scancode, down }]);
+    if (down) held.set(e.code, keysym);
+    else held.delete(e.code);
+    send([{ type: "key", keysym, down }]);
   }
 
   function sendCtrlAltDel() {
-    send([
-      { type: "key", scancode: SC_CONTROL, down: true },
-      { type: "key", scancode: SC_ALT, down: true },
-      { type: "key", scancode: SC_DELETE, down: true },
-      { type: "key", scancode: SC_DELETE, down: false },
-      { type: "key", scancode: SC_ALT, down: false },
-      { type: "key", scancode: SC_CONTROL, down: false },
-    ]);
+    send(CTRL_ALT_DEL[protocol]);
     canvasRef.current?.focus();
+  }
+
+  /** After the session has ended: R reconnects, Enter closes the tab (as in terminal tabs). */
+  function onEndedKey(e: KeyboardEvent<HTMLDivElement>) {
+    if (!ended || secretPrompt !== false || hostKey) return;
+    // Only keys pressed on the desktop itself, not in a dialog inside the viewport.
+    if (e.target !== viewportRef.current && e.target !== canvasRef.current) return;
+    if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.key === "r" || e.key === "R") {
+      e.preventDefault();
+      void connect(null);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      onClose();
+    }
   }
 
   function disconnect() {
@@ -330,9 +391,17 @@ export function RdpTab({ connection, active, onState, onClose }: Props) {
           {connection.username ? `${connection.username}@` : ""}
           {connection.host}:{connection.port}
         </span>
-        {info?.security === "TLS" && (
+        {info?.rdp?.security === "TLS" && (
           <span className="badge badge-warn" title="Signed in on the server's own screen, without Network Level Authentication">
             No NLA
+          </span>
+        )}
+        {info?.vnc && !info.vnc.encrypted && (
+          <span
+            className="badge badge-warn"
+            title="Plain VNC: the session, and the password challenge, cross the network unencrypted"
+          >
+            Not encrypted
           </span>
         )}
         <span className="muted">{status.state === "error" ? status.error.message : STATE_TEXT[status.state]}</span>
@@ -359,32 +428,13 @@ export function RdpTab({ connection, active, onState, onClose }: Props) {
         )}
       </div>
 
-      {showInfo && info && (
-        <dl className="session-info">
-          <dt>Security</dt>
-          <dd>{info.security}</dd>
-          <dt>TLS</dt>
-          <dd>
-            {info.tlsVersion} {info.tlsCipherSuite}
-          </dd>
-          <dt>Certificate</dt>
-          <dd>
-            {info.certificateSubject} ({info.certificateTrust === "system" ? "trusted by the system" : "pinned"})
-          </dd>
-          <dt>Fingerprint</dt>
-          <dd>
-            <code>SHA-256 {info.certificateFingerprint}</code>
-          </dd>
-          <dt>Desktop</dt>
-          <dd>{desktop ? `${desktop.width} × ${desktop.height}` : "—"}</dd>
-        </dl>
-      )}
+      {showInfo && info && <InfoPanel rdp={info.rdp} vnc={info.vnc} desktop={desktop} />}
 
       <div className="session-body">
-        <div className="rdp-viewport" ref={viewportRef}>
+        <div className="desktop-viewport" ref={viewportRef} tabIndex={-1} onKeyDown={onEndedKey}>
           <canvas
             ref={canvasRef}
-            className="rdp-canvas"
+            className="desktop-canvas"
             width={0}
             height={0}
             hidden={!connected && !desktop}
@@ -400,9 +450,15 @@ export function RdpTab({ connection, active, onState, onClose }: Props) {
             onContextMenu={(e) => e.preventDefault()}
           />
           {!connected && (
-            <div className="rdp-message">
+            <div className="desktop-message">
               <p className="muted">
                 {status.state === "error" ? status.error.message : STATE_TEXT[status.state]}
+                {ended && (
+                  <>
+                    <br />
+                    Press R to reconnect or Enter to close this tab.
+                  </>
+                )}
               </p>
             </div>
           )}
@@ -428,5 +484,75 @@ export function RdpTab({ connection, active, onState, onClose }: Props) {
         </div>
       </div>
     </div>
+  );
+}
+
+function TlsRows(p: {
+  version: string | null;
+  cipher: string | null;
+  subject: string | null;
+  trust: "system" | "pinned" | null;
+  fingerprint: string | null;
+}) {
+  return (
+    <>
+      <dt>TLS</dt>
+      <dd>
+        {p.version} {p.cipher}
+      </dd>
+      <dt>Certificate</dt>
+      <dd>
+        {p.subject} ({p.trust === "system" ? "trusted by the system" : "pinned"})
+      </dd>
+      <dt>Fingerprint</dt>
+      <dd>
+        <code>SHA-256 {p.fingerprint}</code>
+      </dd>
+    </>
+  );
+}
+
+function InfoPanel({
+  rdp,
+  vnc,
+  desktop,
+}: {
+  rdp: RdpInfo | null;
+  vnc: VncInfo | null;
+  desktop: { width: number; height: number } | null;
+}) {
+  return (
+    <dl className="session-info">
+      <dt>Security</dt>
+      <dd>{rdp?.security ?? (vnc && `${vnc.security}${vnc.encrypted ? "" : " (not encrypted)"}`)}</dd>
+      {rdp && (
+        <TlsRows
+          version={rdp.tlsVersion}
+          cipher={rdp.tlsCipherSuite}
+          subject={rdp.certificateSubject}
+          trust={rdp.certificateTrust}
+          fingerprint={rdp.certificateFingerprint}
+        />
+      )}
+      {vnc?.encrypted && (
+        <TlsRows
+          version={vnc.tlsVersion}
+          cipher={vnc.tlsCipherSuite}
+          subject={vnc.certificateSubject}
+          trust={vnc.certificateTrust}
+          fingerprint={vnc.certificateFingerprint}
+        />
+      )}
+      {vnc && (
+        <>
+          <dt>Protocol</dt>
+          <dd>RFB {vnc.rfbVersion}</dd>
+          <dt>Name</dt>
+          <dd>{vnc.desktopName || "—"}</dd>
+        </>
+      )}
+      <dt>Desktop</dt>
+      <dd>{desktop ? `${desktop.width} × ${desktop.height}` : "—"}</dd>
+    </dl>
   );
 }

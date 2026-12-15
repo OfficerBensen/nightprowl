@@ -1,4 +1,5 @@
-//! Binary messages on a session's frame channel (a Tauri `Channel` of raw bytes).
+//! Binary messages on a session's frame channel (a Tauri `Channel` of raw bytes), used
+//! by RDP and VNC desktops alike.
 //! All integers are little-endian u16. Byte 0 is the message type, byte 1 is zero.
 //!
 //! - 1 `Rects`:   count, then per rect x, y, w, h and w*h*4 bytes of RGBA
@@ -100,7 +101,17 @@ impl DirtyRegion {
     /// Encodes the pending rects from `image` and clears them. `None` if nothing is left
     /// after clipping to the desktop.
     pub fn take_message(&mut self, image: &DecodedImage) -> Option<Vec<u8>> {
-        let (w, h) = (image.width(), image.height());
+        self.take_message_from(&FrameView {
+            data: image.data(),
+            width: image.width(),
+            height: image.height(),
+            stride: image.stride(),
+        })
+    }
+
+    /// Like `take_message`, from any 4-bytes-per-pixel RGBx framebuffer.
+    pub fn take_message_from(&mut self, image: &FrameView<'_>) -> Option<Vec<u8>> {
+        let (w, h) = (image.width, image.height);
         let rects: Vec<Rect> = self.rects.drain(..).filter_map(|r| r.clamp(w, h)).collect();
         if rects.is_empty() {
             return None;
@@ -112,9 +123,9 @@ impl DirtyRegion {
         let mut out = Vec::with_capacity(4 + rects.len() * 8 + pixels * 4);
         out.extend_from_slice(&[RECTS, 0]);
         push_u16(&mut out, u16::try_from(rects.len()).unwrap_or(u16::MAX));
-        let data = image.data();
-        let stride = image.stride();
-        let bpp = image.bytes_per_pixel();
+        let data = image.data;
+        let stride = image.stride;
+        let bpp = 4;
         for r in &rects {
             for v in [r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0] {
                 push_u16(&mut out, v);
@@ -135,6 +146,15 @@ impl DirtyRegion {
     }
 }
 
+/// A framebuffer with 4 bytes per pixel in R, G, B, x order.
+pub struct FrameView<'a> {
+    pub data: &'a [u8],
+    pub width: u16,
+    pub height: u16,
+    /// Bytes per row.
+    pub stride: usize,
+}
+
 fn push_u16(out: &mut Vec<u8>, v: u16) {
     out.extend_from_slice(&v.to_le_bytes());
 }
@@ -153,12 +173,23 @@ pub fn simple_message(kind: u8) -> Vec<u8> {
 /// The pointer bitmap is straight-alpha RGBA (IronRDP's accelerated target, used because
 /// the frontend draws the pointer as a CSS cursor).
 pub fn pointer_message(p: &DecodedPointer) -> Vec<u8> {
-    let mut out = Vec::with_capacity(10 + p.bitmap_data.len());
+    pointer_rgba_message(p.width, p.height, p.hotspot_x, p.hotspot_y, &p.bitmap_data)
+}
+
+/// A pointer shape from `width * height * 4` bytes of straight-alpha RGBA.
+pub fn pointer_rgba_message(
+    width: u16,
+    height: u16,
+    hotspot_x: u16,
+    hotspot_y: u16,
+    rgba: &[u8],
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(10 + rgba.len());
     out.extend_from_slice(&[POINTER, 0]);
-    for v in [p.width, p.height, p.hotspot_x, p.hotspot_y] {
+    for v in [width, height, hotspot_x, hotspot_y] {
         push_u16(&mut out, v);
     }
-    out.extend_from_slice(&p.bitmap_data);
+    out.extend_from_slice(rgba);
     out
 }
 

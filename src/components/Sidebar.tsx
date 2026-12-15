@@ -67,7 +67,7 @@ export function Sidebar(props: Props) {
         style={{ paddingLeft: 8 + depth * 14 }}
         onClick={() => onSelect({ kind: "connection", id: c.id })}
         onDoubleClick={() => onConnect(c)}
-        title={`${c.username ? `${c.username}@` : ""}${c.host}:${c.port}${c.protocol !== "vnc" ? " (double-click to connect)" : ""}`}
+        title={`${c.username ? `${c.username}@` : ""}${c.host}:${c.port} (double-click to connect)`}
       >
         <span className={`proto proto-${c.protocol}`}>{c.protocol}</span>
         <span className="tree-label">{c.name}</span>

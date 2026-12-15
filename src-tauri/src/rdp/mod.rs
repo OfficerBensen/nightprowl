@@ -1,6 +1,6 @@
 //! RDP client on IronRDP. One tokio task per session, started by `SessionManager::open_rdp`.
 //!
-//! Connection: TCP → X.224 negotiation → TLS (see tls.rs) → certificate check and, if
+//! Connection: TCP → X.224 negotiation → TLS (see crate::tls) → certificate check and, if
 //! needed, the user's confirmation → CredSSP/NLA → RDP connection sequence. Nothing
 //! secret is sent before the certificate is trusted.
 //!
@@ -12,7 +12,6 @@ pub mod frames;
 pub mod input;
 #[cfg(test)]
 mod integration;
-mod tls;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -43,18 +42,17 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::db::Db;
-use crate::db::known_hosts::HostKeyStatus;
 use crate::db::models::{AuthMethod, Connection};
-use crate::db::rdp_certs;
+use crate::db::tls_certs::Service;
 use crate::session::{Emitter, HostKeyReply, SessionStatus};
-use crate::ssh::client::{HostKeyRequest, SessionError};
+use crate::ssh::client::SessionError;
+use crate::tls;
 use frames::DirtyRegion;
 use input::InputEvent;
 
 const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Covers negotiation, TLS and CredSSP, but not the time spent on a certificate prompt.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
-const CERT_PROMPT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// Longest gap between frame updates sent to the frontend (~60 per second).
 const FLUSH_INTERVAL: Duration = Duration::from_millis(16);
 
@@ -258,73 +256,6 @@ fn io_error(what: &str, e: &std::io::Error) -> SessionError {
     SessionError::new("network", format!("{what}: {e}"))
 }
 
-/// Decides whether to trust the server's certificate, asking the user if needed.
-async fn check_certificate(
-    emit: &Emitter,
-    reply: &HostKeyReply,
-    db: &Db,
-    conn: &Connection,
-    cert: &tls::PresentedCertificate,
-) -> Result<&'static str, SessionError> {
-    if cert.platform_trusted {
-        return Ok("system");
-    }
-    let status = rdp_certs::check(db, &conn.host, conn.port, &cert.fingerprint).map_err(|e| {
-        SessionError::new(
-            "host_key_rejected",
-            format!("could not read trusted certificates: {e}"),
-        )
-    })?;
-    let (status_name, known_fingerprints) = match status {
-        HostKeyStatus::Trusted => return Ok("pinned"),
-        HostKeyStatus::Unknown => ("unknown", Vec::new()),
-        HostKeyStatus::Changed { known_fingerprints } => ("changed", known_fingerprints),
-    };
-    let changed = status_name == "changed";
-    let rx = emit.ask_host_key(
-        reply,
-        &HostKeyRequest {
-            status: status_name,
-            host: conn.host.clone(),
-            port: conn.port,
-            algorithm: format!("TLS certificate ({})", cert.subject),
-            fingerprint: cert.fingerprint.clone(),
-            known_fingerprints,
-        },
-    );
-    let accepted = matches!(
-        tokio::time::timeout(CERT_PROMPT_TIMEOUT, rx).await,
-        Ok(Ok(true))
-    );
-    if !accepted {
-        tracing::warn!(host = %conn.host, port = conn.port, fingerprint = %cert.fingerprint, changed, "rdp certificate rejected");
-        return Err(SessionError::new(
-            "host_key_rejected",
-            if changed {
-                "the server's certificate has changed and was not accepted"
-            } else {
-                "the server's certificate was not accepted"
-            },
-        ));
-    }
-    rdp_certs::trust(
-        db,
-        &conn.host,
-        conn.port,
-        &cert.fingerprint,
-        &cert.subject,
-        changed,
-    )
-    .map_err(|e| {
-        SessionError::new(
-            "host_key_rejected",
-            format!("could not save the certificate: {e}"),
-        )
-    })?;
-    tracing::info!(host = %conn.host, port = conn.port, fingerprint = %cert.fingerprint, replaced = changed, "rdp certificate trusted");
-    Ok("pinned")
-}
-
 async fn connect(
     emit: &Emitter,
     reply: &HostKeyReply,
@@ -367,7 +298,8 @@ async fn connect(
     .await
     .map_err(|_| SessionError::new("network", "the server did not respond in time"))??;
 
-    let trust = check_certificate(emit, reply, db, conn, &cert).await?;
+    let trust =
+        tls::check_certificate(emit, reply, db, Service::Rdp, &conn.host, conn.port, &cert).await?;
     emit.status(&SessionStatus::Authenticating);
 
     let upgraded = ironrdp_tokio::mark_as_upgraded(should_upgrade, &mut connector);
@@ -471,6 +403,7 @@ pub async fn run(
     emit.status(&SessionStatus::Connected {
         algorithms: None,
         rdp: Some(Box::new(info)),
+        vnc: None,
     });
 
     let outcome = active_session(result, framed, &frames, &mut rx).await;

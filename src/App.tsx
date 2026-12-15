@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ConnectionEditor } from "./components/ConnectionEditor";
 import { FolderEditor } from "./components/FolderEditor";
 import { KnownHostsDialog } from "./components/KnownHostsDialog";
-import { RdpTab } from "./components/RdpTab";
+import { DesktopTab } from "./components/DesktopTab";
 import { Sidebar, type Selection } from "./components/Sidebar";
 import { TerminalTab } from "./components/TerminalTab";
 import { errorMessage, ipc, type Connection, type Folder, type SessionState } from "./lib/ipc";
@@ -75,10 +75,6 @@ export default function App() {
         : null;
 
   function connect(c: Connection) {
-    if (c.protocol === "vnc") {
-      setStatus({ text: `${c.protocol.toUpperCase()} sessions are not available yet.`, error: true });
-      return;
-    }
     const tabId = crypto.randomUUID();
     setTabs((t) => [...t, { tabId, connection: c, state: "connecting" }]);
     setActiveTab(tabId);
@@ -214,8 +210,9 @@ export default function App() {
             onClose: () => closeTab(t.tabId),
           };
           // The tab's own protocol decides the view, even if the saved connection is edited later.
-          return t.connection.protocol === "rdp" ? (
-            <RdpTab key={t.tabId} {...props} />
+          const protocol = t.connection.protocol;
+          return protocol === "rdp" || protocol === "vnc" ? (
+            <DesktopTab key={t.tabId} protocol={protocol} {...props} />
           ) : (
             <TerminalTab key={t.tabId} {...props} />
           );

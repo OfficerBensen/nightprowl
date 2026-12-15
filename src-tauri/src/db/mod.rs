@@ -3,8 +3,8 @@
 
 pub mod known_hosts;
 pub mod models;
-pub mod rdp_certs;
 pub mod repo;
+pub mod tls_certs;
 pub mod transfer;
 
 use std::path::Path;
@@ -21,6 +21,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0001_connections.sql"),
     include_str!("../../migrations/0002_known_hosts.sql"),
     include_str!("../../migrations/0003_rdp_certificates.sql"),
+    include_str!("../../migrations/0004_tls_certificates.sql"),
 ];
 
 pub struct Db {
