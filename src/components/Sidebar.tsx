@@ -17,6 +17,7 @@ interface Props {
   onExport: () => void;
   onKnownHosts: () => void;
   onSmartCards: () => void;
+  onAppearance: () => void;
   onAbout: () => void;
 }
 
@@ -242,6 +243,9 @@ export function Sidebar(props: Props) {
         </button>
         <button type="button" className="link" onClick={props.onSmartCards}>
           Smart cards
+        </button>
+        <button type="button" className="link" onClick={props.onAppearance}>
+          Appearance
         </button>
         <button type="button" className="link" onClick={props.onAbout}>
           About

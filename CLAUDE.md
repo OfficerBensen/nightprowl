@@ -52,6 +52,8 @@ Single user, local only. No cloud sync, no telemetry.
 
 \- SSH X11 forwarding, per connection and off by default (ssh/x11.rs): OpenSSH-style fake cookie, swapped for the real Xauthority cookie on the local side; turned off on import
 
+\- Appearance (src/lib/appearance.ts, localStorage): light/dark mode following the system by default, palettes per mode, accent color, window and terminal text size (Ctrl +/-/0)
+
 
 
 \## Security rules (non-negotiable)

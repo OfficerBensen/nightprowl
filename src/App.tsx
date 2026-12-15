@@ -4,10 +4,12 @@ import { ConnectionEditor } from "./components/ConnectionEditor";
 import { FolderEditor } from "./components/FolderEditor";
 import { KnownHostsDialog } from "./components/KnownHostsDialog";
 import { SmartCardDialog } from "./components/SmartCardDialog";
+import { AppearanceDialog } from "./components/AppearanceDialog";
 import { DesktopTab } from "./components/DesktopTab";
 import { Sidebar, type Selection } from "./components/Sidebar";
 import { TerminalTab } from "./components/TerminalTab";
 import { TransfersDrawer } from "./components/TransfersDrawer";
+import { fontSizeKey, stepFontSize } from "./lib/appearance";
 import { errorMessage, ipc, type AppInfo, type Connection, type Folder, type SessionState } from "./lib/ipc";
 
 type Pane =
@@ -35,6 +37,7 @@ export default function App() {
   const [pane, setPane] = useState<Pane>({ kind: "empty" });
   const [showKnownHosts, setShowKnownHosts] = useState(false);
   const [showSmartCards, setShowSmartCards] = useState(false);
+  const [showAppearance, setShowAppearance] = useState(false);
   const [about, setAbout] = useState<AppInfo | null>(null);
   // Bumped to remount an editor when the same item is reopened.
   const [paneKey, setPaneKey] = useState(0);
@@ -58,6 +61,19 @@ export default function App() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial load from the backend
     void refresh();
   }, [refresh]);
+
+  // Ctrl +/-/0 change the window text size. Terminals handle these keys themselves (terminal text size).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof Element && e.target.closest(".xterm")) return;
+      const step = fontSizeKey(e);
+      if (step === null) return;
+      e.preventDefault();
+      stepFontSize("ui", step);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const open = (p: Pane) => {
     setStatus(null);
@@ -150,6 +166,7 @@ export default function App() {
         onExport={doExport}
         onKnownHosts={() => setShowKnownHosts(true)}
         onSmartCards={() => setShowSmartCards(true)}
+        onAppearance={() => setShowAppearance(true)}
         onAbout={() => {
           ipc
             .appInfo()
@@ -159,6 +176,7 @@ export default function App() {
       />
       {showKnownHosts && <KnownHostsDialog onClose={() => setShowKnownHosts(false)} />}
       {showSmartCards && <SmartCardDialog onClose={() => setShowSmartCards(false)} />}
+      {showAppearance && <AppearanceDialog onClose={() => setShowAppearance(false)} />}
       {about && <AboutDialog info={about} onClose={() => setAbout(null)} />}
       <main className="workspace">
         <div className="tabbar" role="tablist" aria-label="Sessions">

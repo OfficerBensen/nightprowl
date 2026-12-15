@@ -13,6 +13,7 @@ import {
   type SessionState,
   type SessionStatus,
 } from "../lib/ipc";
+import { fontSizeKey, getAppearance, stepFontSize, terminalTheme, useAppearance } from "../lib/appearance";
 import { FilesPanel } from "./FilesPanel";
 import { HostKeyDialog, SecretDialog, type SecretKind } from "./SessionDialogs";
 
@@ -57,6 +58,7 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
   /** Set while connected; the files panel uses it. */
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [showFiles, setShowFiles] = useState(connection.protocol === "sftp");
+  const appearance = useAppearance();
 
   useEffect(() => {
     connRef.current = connection;
@@ -149,12 +151,14 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    const look = getAppearance();
     const term = new Terminal({
-      cursorBlink: true,
+      cursorBlink: look.settings.cursorBlink,
+      cursorStyle: look.settings.cursorStyle,
       fontFamily: '"Cascadia Mono", Consolas, Menlo, "DejaVu Sans Mono", monospace',
-      fontSize: 14,
+      fontSize: look.settings.terminalFontSize,
       scrollback: 5000,
-      theme: { background: "#0b0e15", foreground: "#d7dae0", cursor: "#ffc430", selectionBackground: "#ffc43040" },
+      theme: terminalTheme(look),
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -165,7 +169,15 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
       }),
     );
     term.attachCustomKeyEventHandler((ev) => {
-      if (ev.type !== "keydown" || !ev.ctrlKey || !ev.shiftKey) return true;
+      if (ev.type !== "keydown") return true;
+      // Ctrl +/-/0: terminal text size (the window's own handler skips events from a terminal).
+      const step = fontSizeKey(ev);
+      if (step !== null) {
+        ev.preventDefault();
+        stepFontSize("terminal", step);
+        return false;
+      }
+      if (!ev.ctrlKey || !ev.shiftKey) return true;
       if (ev.code === "KeyC") {
         if (term.hasSelection()) void navigator.clipboard.writeText(term.getSelection()).catch(() => undefined);
         return false;
@@ -224,6 +236,20 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
       fitRef.current = null;
     };
   }, [connect, endSession]);
+
+  // Follow appearance changes; a new font size changes the grid, which the resize handler sends to the server.
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    const { settings } = appearance;
+    term.options.theme = terminalTheme(appearance);
+    term.options.cursorStyle = settings.cursorStyle;
+    term.options.cursorBlink = settings.cursorBlink;
+    if (term.options.fontSize !== settings.terminalFontSize) {
+      term.options.fontSize = settings.terminalFontSize;
+      if (hostRef.current?.offsetParent !== null) fitRef.current?.fit();
+    }
+  }, [appearance]);
 
   // Refit and focus when the tab is shown.
   useEffect(() => {
