@@ -38,6 +38,7 @@ use crate::smartcard::{self, CardManager};
 use crate::ssh::client::{
     self, CardAuth, ClientHandler, HostKeyGate, NegotiatedAlgorithms, SessionError,
 };
+use crate::ssh::x11::{self, X11Forward};
 use crate::vnc::{self, VncCmd, VncInfo, VncParams};
 use utf8::Utf8Decoder;
 
@@ -457,13 +458,30 @@ async fn run_ssh(
         ask,
     ));
 
+    // X11 forwarding, when the connection asks for it and there is a local display.
+    let (x11, mut x11_note) = if conn.x11_forwarding {
+        match x11::local_display().map(|d| X11Forward::new(&d)) {
+            Some(Ok(f)) => (Some(Arc::new(f)), None),
+            Some(Err(e)) => (None, Some(format!("X11 forwarding is off: {e}."))),
+            None => (
+                None,
+                Some(
+                    "X11 forwarding is off: DISPLAY is not set. Start an X server (XQuartz on macOS) and reconnect."
+                        .to_owned(),
+                ),
+            ),
+        }
+    } else {
+        (None, None)
+    };
+
     // The user may close the tab while we connect; watch for that.
     let connect =
         async {
-            let mut connected = client::connect(&conn, gate).await?;
+            let mut connected = client::connect(&conn, gate, x11.clone()).await?;
             emit.status(&SessionStatus::Authenticating);
             client::authenticate(&mut connected.handle, &conn, secret, &cards).await?;
-            let channel = connected.handle.channel_open_session().await.map_err(|e| {
+            let mut channel = connected.handle.channel_open_session().await.map_err(|e| {
                 SessionError::new("protocol", format!("could not open a channel: {e}"))
             })?;
             channel
@@ -472,10 +490,14 @@ async fn run_ssh(
                 .map_err(|e| {
                     SessionError::new("protocol", format!("could not request a terminal: {e}"))
                 })?;
+            let x11_note = match &x11 {
+                Some(f) => Some(request_x11(&mut channel, f).await?),
+                None => None,
+            };
             channel.request_shell(false).await.map_err(|e| {
                 SessionError::new("protocol", format!("could not start a shell: {e}"))
             })?;
-            Ok::<_, SessionError>((connected, channel))
+            Ok::<_, SessionError>((connected, channel, x11_note))
         };
     let early_close = async {
         loop {
@@ -488,7 +510,10 @@ async fn run_ssh(
     };
     let (connected, mut channel) = tokio::select! {
         r = connect => match r {
-            Ok(v) => v,
+            Ok((connected, channel, note)) => {
+                x11_note = note.or(x11_note);
+                (connected, channel)
+            }
             Err(e) => { emit.fail(e); return; }
         },
         () = early_close => {
@@ -523,6 +548,10 @@ async fn run_ssh(
         rdp: None,
         vnc: None,
     });
+
+    if let Some(note) = x11_note {
+        emit.data(format!("\x1b[90m[{note}]\x1b[0m\r\n"));
+    }
 
     let mut decoder = Utf8Decoder::default();
     let mut exit_status = None;
@@ -559,6 +588,49 @@ async fn run_ssh(
     let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
     tracing::info!(session = %id, ?exit_status, "ssh disconnected");
     emit.status(&SessionStatus::Closed { exit_status });
+}
+
+/// Asks the server to forward X11 on the shell channel and waits for its answer.
+/// Returns the line shown in the terminal; a refusal is not fatal.
+async fn request_x11(
+    channel: &mut russh::Channel<russh::client::Msg>,
+    x11: &X11Forward,
+) -> Result<String, SessionError> {
+    channel
+        .request_x11(
+            true,
+            false,
+            x11::AUTH_PROTOCOL,
+            x11.fake_cookie_hex(),
+            x11.screen(),
+        )
+        .await
+        .map_err(|e| SessionError::new("protocol", format!("could not request X11: {e}")))?;
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop {
+            match channel.wait().await {
+                Some(ChannelMsg::Success) => return Some(true),
+                Some(ChannelMsg::Failure) => return Some(false),
+                Some(_) => {}
+                None => return None,
+            }
+        }
+    })
+    .await;
+    match answer {
+        Ok(Some(true)) => {
+            tracing::info!(display = %x11.display_name, "x11 forwarding on");
+            Ok(format!("X11 forwarding to {}", x11.display_name))
+        }
+        Ok(Some(false)) | Err(_) => {
+            tracing::warn!("x11 forwarding refused by the server");
+            Ok("The server refused X11 forwarding (X11Forwarding is off in sshd_config, or xauth is not installed).".to_owned())
+        }
+        Ok(None) => Err(SessionError::new(
+            "protocol",
+            "the channel closed while requesting X11 forwarding",
+        )),
+    }
 }
 
 #[cfg(test)]

@@ -50,6 +50,8 @@ export interface Connection {
   tags: string[];
   notes: string;
   cryptoProfile: CryptoProfile;
+  /** SSH only: forward X11 to the local X server. */
+  x11Forwarding: boolean;
   hasSecret: boolean;
   createdAt: number;
   updatedAt: number;
@@ -67,6 +69,7 @@ export interface ConnectionInput {
   tags: string[];
   notes: string;
   cryptoProfile: CryptoProfile;
+  x11Forwarding: boolean;
 }
 
 export type SecretUpdate =
@@ -79,6 +82,8 @@ export interface ImportSummary {
   connections: number;
   /** Connections imported with the Legacy profile (weak SSH algorithms, or unencrypted VNC). */
   legacy: number;
+  /** Connections that had X11 forwarding on; it is turned off on import. */
+  x11Disabled: number;
 }
 
 export const DEFAULT_PORTS: Record<Protocol, number> = { ssh: 22, sftp: 22, rdp: 3389, vnc: 5900 };

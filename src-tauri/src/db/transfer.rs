@@ -46,6 +46,9 @@ pub struct ImportSummary {
     /// Imported connections with the Legacy profile (weak SSH algorithms, or
     /// unencrypted VNC), so the user is told about them.
     pub legacy: usize,
+    /// Imported connections that had X11 forwarding on; it is turned off on import, so
+    /// a file cannot open the local display to a server the user has not chosen.
+    pub x11_disabled: usize,
 }
 
 pub fn export(conn: &SqliteConn) -> AppResult<ExportFile> {
@@ -141,9 +144,13 @@ pub fn import(conn: &SqliteConn, file: ExportFile) -> AppResult<ImportSummary> {
 
     let mut count = 0;
     let mut legacy = 0;
+    let mut x11_disabled = 0;
     for c in file.connections {
         let mut input = c;
         input.folder_id = input.folder_id.and_then(|f| id_map.get(&f).cloned());
+        if std::mem::take(&mut input.x11_forwarding) {
+            x11_disabled += 1;
+        }
         let name = input.name.clone();
         let saved = repo::insert_connection(conn, &new_id(), input, None)
             .map_err(|e| prefix(e, &format!("connection '{name}'")))?;
@@ -157,6 +164,7 @@ pub fn import(conn: &SqliteConn, file: ExportFile) -> AppResult<ImportSummary> {
         folders: id_map.len(),
         connections: count,
         legacy,
+        x11_disabled,
     })
 }
 
@@ -212,7 +220,8 @@ mod tests {
             ImportSummary {
                 folders: 2,
                 connections: 1,
-                legacy: 0
+                legacy: 0,
+                x11_disabled: 0,
             }
         );
 
@@ -272,5 +281,23 @@ mod tests {
         let conn = db.lock().unwrap();
         let s = import(&conn, parse(json).unwrap()).unwrap();
         assert_eq!((s.connections, s.legacy), (4, 2));
+    }
+
+    #[test]
+    fn x11_forwarding_is_turned_off_on_import() {
+        let json = r#"{"format":"nightprowl-connections","version":1,"exportedAt":0,"folders":[],
+            "connections":[
+              {"name":"x","protocol":"ssh","host":"h","port":22,"authMethod":"agent","x11Forwarding":true},
+              {"name":"y","protocol":"ssh","host":"h","port":22,"authMethod":"agent"}]}"#;
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.lock().unwrap();
+        let s = import(&conn, parse(json).unwrap()).unwrap();
+        assert_eq!((s.connections, s.x11_disabled), (2, 1));
+        assert!(
+            repo::list_connections(&conn)
+                .unwrap()
+                .iter()
+                .all(|c| !c.x11_forwarding)
+        );
     }
 }

@@ -113,6 +113,8 @@ pub struct Connection {
     pub tags: Vec<String>,
     pub notes: String,
     pub crypto_profile: CryptoProfile,
+    /// SSH only: forward X11 to the local X server (see ssh/x11.rs).
+    pub x11_forwarding: bool,
     pub has_secret: bool,
     pub created_at: i64,
     pub updated_at: i64,
@@ -139,6 +141,8 @@ pub struct ConnectionInput {
     pub notes: String,
     #[serde(default = "default_profile")]
     pub crypto_profile: CryptoProfile,
+    #[serde(default)]
+    pub x11_forwarding: bool,
 }
 
 fn default_profile() -> CryptoProfile {
@@ -159,6 +163,7 @@ impl From<&Connection> for ConnectionInput {
             tags: c.tags.clone(),
             notes: c.notes.clone(),
             crypto_profile: c.crypto_profile,
+            x11_forwarding: c.x11_forwarding,
         }
     }
 }
@@ -284,6 +289,8 @@ impl ConnectionInput {
             (Protocol::Vnc, CryptoProfile::Legacy) => CryptoProfile::Legacy,
             _ => CryptoProfile::Modern,
         };
+        // X11 forwarding needs an SSH terminal.
+        self.x11_forwarding &= self.protocol == Protocol::Ssh;
 
         Ok(self)
     }
@@ -306,6 +313,7 @@ pub(crate) mod tests {
             tags: vec!["Prod".into(), " prod".into(), "".into(), "eu".into()],
             notes: String::new(),
             crypto_profile: CryptoProfile::Modern,
+            x11_forwarding: false,
         }
     }
 
@@ -348,6 +356,19 @@ pub(crate) mod tests {
         assert!(!AuthMethod::Key.allowed_for(Protocol::Vnc));
         assert!(!AuthMethod::None.allowed_for(Protocol::Ssh));
         assert!(!AuthMethod::SmartCard.stores_secret());
+    }
+
+    #[test]
+    fn x11_forwarding_only_for_ssh() {
+        let mut input = ssh_input();
+        input.x11_forwarding = true;
+        assert!(input.clone().normalize().unwrap().x11_forwarding);
+        for p in [Protocol::Sftp, Protocol::Rdp, Protocol::Vnc] {
+            let mut i = input.clone();
+            i.protocol = p;
+            i.auth_method = AuthMethod::Password;
+            assert!(!i.normalize().unwrap().x11_forwarding, "{p:?}");
+        }
     }
 
     #[test]

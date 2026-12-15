@@ -339,3 +339,7 @@ label.check input { width: auto; margin-top: 2px; accent-color: var(--accent); }
   .bar.indeterminate div { animation: none; width: 100%; opacity: .4; }
   .bar div { transition: none; }
 }
+
+/* Connection editor: hint under a checkbox label */
+.grid label.check { flex-direction: row; color: var(--text); font-size: 13px; }
+.check-hint { display: block; margin-top: 2px; }

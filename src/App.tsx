@@ -106,8 +106,12 @@ export default function App() {
         summary.legacy > 0
           ? ` Warning: ${summary.legacy} use the Legacy profile (weak SSH algorithms, or unencrypted VNC); review them before connecting.`
           : "";
+      const x11 =
+        summary.x11Disabled > 0
+          ? ` X11 forwarding was turned off for ${summary.x11Disabled}; turn it back on per connection if you trust the server.`
+          : "";
       setStatus({
-        text: `Imported ${summary.connections} connection(s) and ${summary.folders} folder(s). Passwords are not included in exports; add them per connection.${legacy}`,
+        text: `Imported ${summary.connections} connection(s) and ${summary.folders} folder(s). Passwords are not included in exports; add them per connection.${legacy}${x11}`,
         error: false,
       });
     } catch (e) {

@@ -61,10 +61,11 @@ function toInput(c: Connection | null, folderId: string | null): ConnectionInput
       tags: [],
       notes: "",
       cryptoProfile: "modern",
+      x11Forwarding: false,
     };
   }
-  const { name, protocol, host, port, username, authMethod, keyPath, folderId: f, tags, notes, cryptoProfile } = c;
-  return { name, protocol, host, port, username, authMethod, keyPath, folderId: f, tags, notes, cryptoProfile };
+  const { name, protocol, host, port, username, authMethod, keyPath, folderId: f, tags, notes, cryptoProfile, x11Forwarding } = c;
+  return { name, protocol, host, port, username, authMethod, keyPath, folderId: f, tags, notes, cryptoProfile, x11Forwarding };
 }
 
 const isSsh = (p: Protocol) => p === "ssh" || p === "sftp";
@@ -85,7 +86,7 @@ function isDirty(
 ): boolean {
   const base = toInput(saved, null);
   const fields: (keyof ConnectionInput)[] = [
-    "name", "protocol", "host", "port", "username", "authMethod", "folderId", "notes", "cryptoProfile",
+    "name", "protocol", "host", "port", "username", "authMethod", "folderId", "notes", "cryptoProfile", "x11Forwarding",
   ];
   if (fields.some((k) => form[k] !== base[k])) return true;
   if (form.authMethod === "key" && (form.keyPath ?? "") !== (base.keyPath ?? "")) return true;
@@ -407,6 +408,30 @@ export function ConnectionEditor(props: Props) {
             TLS is still used when the server offers it. Otherwise the session, including everything typed, crosses the
             network unencrypted, and the password is protected only by a weak DES challenge (and only its first 8
             characters count). Use it on a trusted network or through an SSH tunnel.
+          </p>
+        )}
+
+        {form.protocol === "ssh" && (
+          <label className="check span-2">
+            <input
+              type="checkbox"
+              checked={form.x11Forwarding}
+              onChange={(e) => set("x11Forwarding", e.target.checked)}
+            />
+            <span>
+              Forward X11 (run graphical programs from the server on this computer)
+              <span className="hint check-hint">
+                Needs a local X server: VcXsrv or Xming on Windows (display localhost:0), XQuartz on macOS, or your
+                desktop's X/XWayland on Linux. The server needs X11Forwarding yes and xauth.
+              </span>
+            </span>
+          </label>
+        )}
+
+        {form.protocol === "ssh" && form.x11Forwarding && (
+          <p className="warning span-2" role="alert">
+            Programs on the server can see your other windows on this X display and read what you type into them. Turn
+            this on only for servers you trust.
           </p>
         )}
 

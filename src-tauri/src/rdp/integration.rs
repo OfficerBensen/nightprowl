@@ -35,6 +35,7 @@ fn connection() -> Connection {
         tags: vec![],
         notes: String::new(),
         crypto_profile: CryptoProfile::Modern,
+        x11_forwarding: false,
         has_secret: true,
         created_at: 0,
         updated_at: 0,

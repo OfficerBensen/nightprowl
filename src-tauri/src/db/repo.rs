@@ -109,7 +109,7 @@ pub fn delete_folder(conn: &SqliteConn, id: &str) -> AppResult<()> {
 // ---------- connections ----------
 
 const CONNECTION_COLUMNS: &str = "id, name, protocol, host, port, username, auth_method, \
-     key_path, folder_id, notes, crypto_profile, secret_ref, created_at, updated_at";
+     key_path, folder_id, notes, crypto_profile, x11_forwarding, secret_ref, created_at, updated_at";
 
 fn connection_from_row(row: &Row<'_>) -> rusqlite::Result<(Connection, Option<String>)> {
     let protocol: String = row.get("protocol")?;
@@ -133,6 +133,7 @@ fn connection_from_row(row: &Row<'_>) -> rusqlite::Result<(Connection, Option<St
             tags: Vec::new(),
             notes: row.get("notes")?,
             crypto_profile: CryptoProfile::parse(&profile).map_err(to_sql_err)?,
+            x11_forwarding: row.get("x11_forwarding")?,
             has_secret: secret_ref.is_some(),
             created_at: row.get("created_at")?,
             updated_at: row.get("updated_at")?,
@@ -226,7 +227,7 @@ pub fn insert_connection(
     conn.execute(
         &format!(
             "INSERT INTO connections ({CONNECTION_COLUMNS}) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14)"
         ),
         params![
             id,
@@ -240,6 +241,7 @@ pub fn insert_connection(
             input.folder_id,
             input.notes,
             input.crypto_profile.as_str(),
+            input.x11_forwarding,
             secret_ref,
             ts,
         ],
@@ -259,7 +261,7 @@ pub fn update_connection(
     let changed = conn.execute(
         "UPDATE connections SET name = ?2, protocol = ?3, host = ?4, port = ?5, username = ?6, \
          auth_method = ?7, key_path = ?8, folder_id = ?9, notes = ?10, crypto_profile = ?11, \
-         secret_ref = ?12, updated_at = ?13 WHERE id = ?1",
+         x11_forwarding = ?12, secret_ref = ?13, updated_at = ?14 WHERE id = ?1",
         params![
             id,
             input.name,
@@ -272,6 +274,7 @@ pub fn update_connection(
             input.folder_id,
             input.notes,
             input.crypto_profile.as_str(),
+            input.x11_forwarding,
             secret_ref,
             now(),
         ],

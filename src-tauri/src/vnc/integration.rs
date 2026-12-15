@@ -40,6 +40,7 @@ fn connection(port: u16, profile: CryptoProfile) -> Connection {
         tags: vec![],
         notes: String::new(),
         crypto_profile: profile,
+        x11_forwarding: false,
         has_secret: true,
         created_at: 0,
         updated_at: 0,

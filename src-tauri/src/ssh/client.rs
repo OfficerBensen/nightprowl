@@ -15,6 +15,7 @@ use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
 use super::profile;
+use super::x11::X11Forward;
 use crate::db::Db;
 use crate::db::known_hosts::{self, HostKeyStatus};
 use crate::db::models::{AuthMethod, Connection, CryptoProfile};
@@ -252,6 +253,8 @@ pub struct ClientHandler {
     gate: Arc<HostKeyGate>,
     profile: CryptoProfile,
     algorithms: Arc<Mutex<Option<NegotiatedAlgorithms>>>,
+    /// Set when the connection forwards X11; X11 channels are refused otherwise.
+    x11: Option<Arc<X11Forward>>,
 }
 
 impl client::Handler for ClientHandler {
@@ -282,6 +285,26 @@ impl client::Handler for ClientHandler {
         }
         Ok(())
     }
+
+    async fn server_channel_open_x11(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        match &self.x11 {
+            Some(x11) => x11.accept(channel, reply),
+            None => {
+                tracing::warn!("server opened an X11 channel that was not requested");
+                reply
+                    .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                    .await;
+            }
+        }
+        Ok(())
+    }
 }
 
 pub struct Connected {
@@ -294,8 +317,12 @@ fn network_error(e: impl std::fmt::Display) -> SessionError {
 }
 
 /// Opens TCP, runs the key exchange (with host-key verification) and returns the
-/// unauthenticated handle.
-pub async fn connect(conn: &Connection, gate: Arc<HostKeyGate>) -> Result<Connected, SessionError> {
+/// unauthenticated handle. `x11` is set when the session will request X11 forwarding.
+pub async fn connect(
+    conn: &Connection,
+    gate: Arc<HostKeyGate>,
+    x11: Option<Arc<X11Forward>>,
+) -> Result<Connected, SessionError> {
     let known_types =
         known_hosts::known_key_types(&gate.db, &conn.host, conn.port).map_err(|e| {
             SessionError::new(
@@ -336,6 +363,7 @@ pub async fn connect(conn: &Connection, gate: Arc<HostKeyGate>) -> Result<Connec
         gate: gate.clone(),
         profile: conn.crypto_profile,
         algorithms: algorithms.clone(),
+        x11,
     };
     let handle = match tokio::time::timeout(
         HANDSHAKE_TIMEOUT,
