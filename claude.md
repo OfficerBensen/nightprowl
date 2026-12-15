@@ -143,3 +143,5 @@ Show the negotiated algorithms in the session tab's info panel.
 
 \- \[x] Phase 7 — smart cards (CAC/PIV)
 
+\- \[x] Phase 8 — standalone app: `npm run tauri build` makes a self-contained release exe (frontend and migrations embedded) and installers (Windows NSIS per-user + MSI with the WebView2 bootstrapper; Linux deb/rpm/AppImage depend on pcsc-lite; macOS app/dmg). Unsigned.
+

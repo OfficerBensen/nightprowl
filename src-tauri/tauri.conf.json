@@ -40,6 +40,17 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "category": "Utility",
+    "shortDescription": "Remote-connection manager for SSH, SFTP, RDP and VNC",
+    "longDescription": "Saves connections and opens SSH, SFTP, RDP and VNC sessions in tabs. Local only: no cloud sync, no telemetry.",
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "nsis": { "installMode": "currentUser" }
+    },
+    "linux": {
+      "deb": { "depends": ["libpcsclite1"] },
+      "rpm": { "depends": ["pcsc-lite-libs"] }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
