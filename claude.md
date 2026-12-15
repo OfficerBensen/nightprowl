@@ -128,7 +128,7 @@ Show the negotiated algorithms in the session tab's info panel.
 
 \- \[x] Phase 2 — SSH sessions in tabs
 
-\- \[ ] Phase 3 — SFTP file transfer
+\- \[x] Phase 3 — SFTP file transfer
 
 \- \[ ] Phase 4 — crypto profiles + host keys hardening
 

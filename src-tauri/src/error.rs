@@ -12,6 +12,8 @@ pub enum AppError {
     Database(String),
     #[error("secret store error: {0}")]
     SecretStore(String),
+    #[error("SFTP error: {0}")]
+    Sftp(String),
     #[error("internal error: {0}")]
     Internal(String),
 }
@@ -23,6 +25,7 @@ impl AppError {
             AppError::InvalidInput(_) => "invalid_input",
             AppError::Database(_) => "database",
             AppError::SecretStore(_) => "secret_store",
+            AppError::Sftp(_) => "sftp",
             AppError::Internal(_) => "internal",
         }
     }

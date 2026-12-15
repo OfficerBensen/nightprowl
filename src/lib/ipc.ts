@@ -143,6 +143,61 @@ export async function listenSession(id: string, h: SessionHandlers): Promise<() 
   return () => offs.forEach((off) => off());
 }
 
+/** Mirrors `sftp::RemoteEntry`. */
+export interface RemoteEntry {
+  name: string;
+  path: string;
+  kind: "dir" | "file" | "symlink" | "other";
+  targetIsDir: boolean;
+  size: number;
+  /** Seconds since the Unix epoch. */
+  modified: number | null;
+  permissions: string | null;
+}
+
+/** Mirrors `sftp::transfer::TransferStatus`. */
+export type TransferStatus =
+  | { state: "scanning" }
+  | { state: "running"; filesTotal: number; bytesTotal: number }
+  | { state: "done"; files: number; skippedCount: number; skipped: string[] }
+  | { state: "cancelled" }
+  | { state: "error"; message: string };
+
+/** Mirrors `sftp::transfer::TransferProgress`. */
+export interface TransferProgress {
+  filesDone: number;
+  filesTotal: number;
+  bytesDone: number;
+  bytesTotal: number;
+  current: string;
+}
+
+/** Mirrors `sftp::transfer::ConflictRequest`. */
+export interface ConflictRequest {
+  name: string;
+  destination: string;
+  sourceSize: number;
+  existingSize: number | null;
+}
+
+export type ConflictDecision = "overwrite" | "skip" | "overwriteAll" | "skipAll" | "cancel";
+
+export interface TransferHandlers {
+  onStatus: (status: TransferStatus) => void;
+  onProgress: (progress: TransferProgress) => void;
+  onConflict: (request: ConflictRequest) => void;
+}
+
+/** Subscribes to a transfer's events; resolves to an unsubscribe function. */
+export async function listenTransfer(id: string, h: TransferHandlers): Promise<() => void> {
+  const offs = await Promise.all([
+    listen<TransferStatus>(`transfer:${id}:status`, (e) => h.onStatus(e.payload)),
+    listen<TransferProgress>(`transfer:${id}:progress`, (e) => h.onProgress(e.payload)),
+    listen<ConflictRequest>(`transfer:${id}:conflict`, (e) => h.onConflict(e.payload)),
+  ]);
+  return () => offs.forEach((off) => off());
+}
+
 export const ipc = {
   appInfo: () => invoke<AppInfo>("app_info"),
 
@@ -173,4 +228,20 @@ export const ipc = {
   closeSession: (sessionId: string) => invoke<null>("close_session", { sessionId }),
   answerHostKey: (sessionId: string, accept: boolean) => invoke<null>("answer_host_key", { sessionId, accept }),
   openExternalUrl: (url: string) => invoke<null>("open_external_url", { url }),
+
+  /** Opens the session's SFTP channel if needed; resolves to the login folder. */
+  sftpHome: (sessionId: string) => invoke<string>("sftp_home", { sessionId }),
+  sftpList: (sessionId: string, path: string) => invoke<RemoteEntry[]>("sftp_list", { sessionId, path }),
+  sftpMkdir: (sessionId: string, parent: string, name: string) =>
+    invoke<string>("sftp_mkdir", { sessionId, parent, name }),
+  /** Opens a native picker, then uploads; subscribe with `listenTransfer(transferId, …)` first.
+   * Resolves to the number of items picked, or null if the picker was cancelled. */
+  sftpUpload: (sessionId: string, transferId: string, remoteDir: string, folder: boolean) =>
+    invoke<number | null>("sftp_upload", { sessionId, transferId, remoteDir, folder }),
+  /** Opens a native folder picker, then downloads; resolves to the folder name, or null if cancelled. */
+  sftpDownload: (sessionId: string, transferId: string, remotePaths: string[]) =>
+    invoke<string | null>("sftp_download", { sessionId, transferId, remotePaths }),
+  answerTransferConflict: (transferId: string, decision: ConflictDecision) =>
+    invoke<null>("answer_transfer_conflict", { transferId, decision }),
+  cancelTransfer: (transferId: string) => invoke<null>("cancel_transfer", { transferId }),
 };

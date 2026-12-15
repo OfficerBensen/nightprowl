@@ -19,7 +19,8 @@ use tauri::Manager;
 use tracing_subscriber::EnvFilter;
 
 use commands::{
-    AppState, connections as conn_cmd, sessions as session_cmd, transfer as transfer_cmd,
+    AppState, connections as conn_cmd, sessions as session_cmd, sftp as sftp_cmd,
+    transfer as transfer_cmd,
 };
 
 pub fn run() {
@@ -39,6 +40,7 @@ pub fn run() {
                 db: Arc::new(db),
                 secrets: Arc::new(secrets::KeyringStore),
                 sessions: Arc::new(session::SessionManager::default()),
+                transfers: Arc::new(sftp::transfer::TransferManager::default()),
             });
             Ok(())
         })
@@ -61,6 +63,13 @@ pub fn run() {
             session_cmd::close_session,
             session_cmd::answer_host_key,
             session_cmd::open_external_url,
+            sftp_cmd::sftp_home,
+            sftp_cmd::sftp_list,
+            sftp_cmd::sftp_mkdir,
+            sftp_cmd::sftp_upload,
+            sftp_cmd::sftp_download,
+            sftp_cmd::answer_transfer_conflict,
+            sftp_cmd::cancel_transfer,
         ])
         .run(tauri::generate_context!());
 

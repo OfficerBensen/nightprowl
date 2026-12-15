@@ -18,6 +18,13 @@ const COMMANDS: &[&str] = &[
     "close_session",
     "answer_host_key",
     "open_external_url",
+    "sftp_home",
+    "sftp_list",
+    "sftp_mkdir",
+    "sftp_upload",
+    "sftp_download",
+    "answer_transfer_conflict",
+    "cancel_transfer",
 ];
 
 fn main() {

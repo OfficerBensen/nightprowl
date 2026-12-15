@@ -2,6 +2,7 @@
 
 pub mod connections;
 pub mod sessions;
+pub mod sftp;
 pub mod transfer;
 
 use std::sync::Arc;
@@ -12,12 +13,14 @@ use crate::db::Db;
 use crate::error::AppResult;
 use crate::secrets::SharedSecretStore;
 use crate::session::SessionManager;
+use crate::sftp::transfer::TransferManager;
 
 /// State managed by Tauri and shared by all commands.
 pub struct AppState {
     pub db: Arc<Db>,
     pub secrets: SharedSecretStore,
     pub sessions: Arc<SessionManager>,
+    pub transfers: Arc<TransferManager>,
 }
 
 #[derive(Debug, Serialize)]

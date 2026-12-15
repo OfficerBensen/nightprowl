@@ -1,10 +1,11 @@
-# Local OpenSSH server for the ignored integration tests (session::integration).
+# Local OpenSSH server (with SFTP) for the ignored integration tests
+# (session::integration, sftp::integration).
 #   docker build -t nightprowl-sshd src-tauri/tests/sshd
 #   docker run --rm -d -p 127.0.0.1:2222:22 --name nightprowl-sshd nightprowl-sshd
 #   cd src-tauri && cargo test -- --ignored integration
 # Test-only credentials: user "nightprowl", password "nightprowl". Never expose this port.
 FROM alpine:3.23
-RUN apk add --no-cache openssh-server \
+RUN apk add --no-cache openssh-server openssh-sftp-server \
  && ssh-keygen -A \
  && adduser -D -s /bin/sh nightprowl \
  && echo "nightprowl:nightprowl" | chpasswd \

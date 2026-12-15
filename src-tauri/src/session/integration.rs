@@ -13,8 +13,8 @@ use crate::db::Db;
 use crate::db::models::{AuthMethod, Connection, CryptoProfile, Protocol};
 
 #[derive(Default)]
-struct Capture {
-    events: Mutex<Vec<(String, serde_json::Value)>>,
+pub(crate) struct Capture {
+    pub(crate) events: Mutex<Vec<(String, serde_json::Value)>>,
 }
 
 impl EventSink for Capture {
@@ -26,7 +26,7 @@ impl EventSink for Capture {
 }
 
 impl Capture {
-    fn states(&self) -> Vec<String> {
+    pub(crate) fn states(&self) -> Vec<String> {
         self.events
             .lock()
             .unwrap()
@@ -46,7 +46,7 @@ impl Capture {
             .collect()
     }
 
-    fn last_status(&self) -> serde_json::Value {
+    pub(crate) fn last_status(&self) -> serde_json::Value {
         self.events
             .lock()
             .unwrap()
@@ -57,7 +57,7 @@ impl Capture {
             .unwrap_or_default()
     }
 
-    fn has(&self, event_suffix: &str) -> bool {
+    pub(crate) fn has(&self, event_suffix: &str) -> bool {
         self.events
             .lock()
             .unwrap()
@@ -66,7 +66,7 @@ impl Capture {
     }
 }
 
-fn connection(profile: CryptoProfile) -> Connection {
+pub(crate) fn connection(profile: CryptoProfile) -> Connection {
     let port = std::env::var("NIGHTPROWL_TEST_SSH_PORT")
         .ok()
         .and_then(|p| p.parse().ok())
@@ -90,7 +90,7 @@ fn connection(profile: CryptoProfile) -> Connection {
     }
 }
 
-async fn wait_for(capture: &Capture, what: impl Fn(&Capture) -> bool) -> bool {
+pub(crate) async fn wait_for(capture: &Capture, what: impl Fn(&Capture) -> bool) -> bool {
     for _ in 0..200 {
         if what(capture) {
             return true;

@@ -7,15 +7,20 @@
 //! - `session:{id}:data`    — terminal output as a UTF-8 string
 //!
 //! Terminal output is forwarded only; it is never logged.
+//!
+//! Once connected, the session's SSH handle is shared so SFTP (see sftp/) can open its
+//! own channel on the same connection without going through the terminal task.
 
 #[cfg(test)]
-mod integration;
+pub(crate) mod integration;
 mod utf8;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use russh::client::Handle;
 use russh::{ChannelMsg, Disconnect};
+use russh_sftp::client::SftpSession;
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
@@ -24,7 +29,7 @@ use zeroize::Zeroizing;
 use crate::db::Db;
 use crate::db::models::Connection;
 use crate::error::{AppError, AppResult};
-use crate::ssh::client::{self, HostKeyGate, NegotiatedAlgorithms, SessionError};
+use crate::ssh::client::{self, ClientHandler, HostKeyGate, NegotiatedAlgorithms, SessionError};
 use utf8::Utf8Decoder;
 
 /// Where session events go. Implemented by the Tauri app handle; tests can capture.
@@ -67,10 +72,20 @@ enum SessionCmd {
 }
 
 type HostKeyReply = Arc<Mutex<Option<oneshot::Sender<bool>>>>;
+/// The authenticated SSH connection, set while the session is connected.
+type HandleSlot = Arc<Mutex<Option<Arc<Handle<ClientHandler>>>>>;
+/// The session's SFTP channel, opened on first use.
+type SftpSlot = Arc<tokio::sync::Mutex<Option<Arc<SftpSession>>>>;
+
+/// Seconds to wait for each SFTP reply (russh-sftp's default of 10 is short for slow
+/// links and large directories).
+const SFTP_TIMEOUT_SECS: u64 = 60;
 
 struct SessionEntry {
     tx: mpsc::UnboundedSender<SessionCmd>,
     host_key_reply: HostKeyReply,
+    handle: HandleSlot,
+    sftp: SftpSlot,
 }
 
 #[derive(Default)]
@@ -106,6 +121,7 @@ impl SessionManager {
     ) -> AppResult<()> {
         let (tx, rx) = mpsc::unbounded_channel();
         let host_key_reply: HostKeyReply = Arc::new(Mutex::new(None));
+        let handle: HandleSlot = Arc::new(Mutex::new(None));
         {
             let mut map = self.sessions.lock().map_err(|_| lock_err())?;
             if map.contains_key(&params.id) {
@@ -118,13 +134,15 @@ impl SessionManager {
                 SessionEntry {
                     tx,
                     host_key_reply: host_key_reply.clone(),
+                    handle: handle.clone(),
+                    sftp: Arc::default(),
                 },
             );
         }
         let manager = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
             let id = params.id;
-            run_ssh(events, db, params, rx, host_key_reply).await;
+            run_ssh(events, db, params, rx, host_key_reply, handle).await;
             manager.remove(id);
         });
         Ok(())
@@ -183,6 +201,42 @@ impl SessionManager {
         let _ = sender.send(accept);
         Ok(())
     }
+
+    /// The session's SFTP client, opening an `sftp` subsystem channel on the session's
+    /// SSH connection the first time. Fails if the session is not connected.
+    pub async fn sftp(&self, id: Uuid) -> AppResult<Arc<SftpSession>> {
+        let (handle, slot) = {
+            let map = self.sessions.lock().map_err(|_| lock_err())?;
+            let entry = map
+                .get(&id)
+                .ok_or_else(|| AppError::NotFound(format!("session {id}")))?;
+            let handle = entry.handle.lock().map_err(|_| lock_err())?.clone();
+            (handle, entry.sftp.clone())
+        };
+        let handle = handle
+            .filter(|h| !h.is_closed())
+            .ok_or_else(|| AppError::InvalidInput("the session is not connected".into()))?;
+        let mut sftp = slot.lock().await;
+        if let Some(s) = sftp.as_ref() {
+            return Ok(s.clone());
+        }
+        let channel = handle
+            .channel_open_session()
+            .await
+            .map_err(|e| AppError::Sftp(format!("could not open a channel: {e}")))?;
+        channel
+            .request_subsystem(true, "sftp")
+            .await
+            .map_err(|e| AppError::Sftp(format!("the server refused SFTP: {e}")))?;
+        let session = SftpSession::new(channel.into_stream())
+            .await
+            .map_err(|e| AppError::Sftp(format!("SFTP did not start: {e}")))?;
+        session.set_timeout(SFTP_TIMEOUT_SECS);
+        tracing::info!(session = %id, "sftp channel opened");
+        let session = Arc::new(session);
+        *sftp = Some(session.clone());
+        Ok(session)
+    }
 }
 
 struct Emitter {
@@ -219,6 +273,7 @@ async fn run_ssh(
     params: OpenParams,
     mut rx: mpsc::UnboundedReceiver<SessionCmd>,
     host_key_reply: HostKeyReply,
+    handle_slot: HandleSlot,
 ) {
     let OpenParams {
         id,
@@ -300,9 +355,12 @@ async fn run_ssh(
             "ssh connected"
         );
     }
-    emit.status(&SessionStatus::Connected {
-        algorithms: connected.algorithms.clone(),
-    });
+    let client::Connected { handle, algorithms } = connected;
+    let handle = Arc::new(handle);
+    if let Ok(mut slot) = handle_slot.lock() {
+        *slot = Some(handle.clone());
+    }
+    emit.status(&SessionStatus::Connected { algorithms });
 
     let mut decoder = Utf8Decoder::default();
     let mut exit_status = None;
@@ -333,10 +391,10 @@ async fn run_ssh(
             },
         }
     }
-    let _ = connected
-        .handle
-        .disconnect(Disconnect::ByApplication, "", "en")
-        .await;
+    if let Ok(mut slot) = handle_slot.lock() {
+        slot.take();
+    }
+    let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
     tracing::info!(session = %id, ?exit_status, "ssh disconnected");
     emit.status(&SessionStatus::Closed { exit_status });
 }

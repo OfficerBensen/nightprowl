@@ -13,6 +13,7 @@ import {
   type SessionState,
   type SessionStatus,
 } from "../lib/ipc";
+import { FilesPanel } from "./FilesPanel";
 
 interface Props {
   connection: Connection;
@@ -31,7 +32,8 @@ const STATE_TEXT: Record<SessionState, string> = {
   error: "Error",
 };
 
-/** One SSH terminal. Keeps its xterm instance while hidden so the scrollback survives tab switches. */
+/** One SSH terminal, with an optional SFTP files panel beside it. Keeps its xterm instance while hidden so the
+ * scrollback survives tab switches. */
 export function TerminalTab({ connection, active, onState }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -48,6 +50,9 @@ export function TerminalTab({ connection, active, onState }: Props) {
   const [hostKey, setHostKey] = useState<HostKeyRequest | null>(null);
   const [secretPrompt, setSecretPrompt] = useState<{ kind: SecretKind; message: string | null } | null>(null);
   const [showInfo, setShowInfo] = useState(false);
+  /** Set while connected; the files panel uses it. */
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [showFiles, setShowFiles] = useState(connection.protocol === "sftp");
 
   useEffect(() => {
     connRef.current = connection;
@@ -69,6 +74,7 @@ export function TerminalTab({ connection, active, onState }: Props) {
     setStatus(s);
     onStateRef.current(s.state);
     connectedRef.current = s.state === "connected";
+    setSessionId(s.state === "connected" ? (sessionRef.current?.id ?? null) : null);
     if (s.state !== "hostKey") setHostKey(null);
     if (s.state === "connected") {
       setAlgorithms(s.algorithms);
@@ -233,6 +239,9 @@ export function TerminalTab({ connection, active, onState }: Props) {
               : STATE_TEXT[status.state]}
         </span>
         <span className="spacer" />
+        <button type="button" onClick={() => setShowFiles((v) => !v)} aria-pressed={showFiles}>
+          Files
+        </button>
         <button type="button" onClick={() => setShowInfo((v) => !v)} aria-pressed={showInfo} disabled={!algorithms}>
           Info
         </button>
@@ -271,21 +280,24 @@ export function TerminalTab({ connection, active, onState }: Props) {
         </dl>
       )}
 
-      <div className="terminal-wrap">
-        <div className="terminal-host" ref={hostRef} />
+      <div className="session-body">
+        <div className="terminal-wrap">
+          <div className="terminal-host" ref={hostRef} />
 
-        {hostKey && <HostKeyDialog request={hostKey} onAnswer={answerHostKey} />}
-        {secretPrompt && (
-          <SecretDialog
-            kind={secretPrompt.kind}
-            message={secretPrompt.message}
-            onSubmit={(secret) => void connect(secret)}
-            onCancel={() => {
-              setSecretPrompt(null);
-              disconnect();
-            }}
-          />
-        )}
+          {hostKey && <HostKeyDialog request={hostKey} onAnswer={answerHostKey} />}
+          {secretPrompt && (
+            <SecretDialog
+              kind={secretPrompt.kind}
+              message={secretPrompt.message}
+              onSubmit={(secret) => void connect(secret)}
+              onCancel={() => {
+                setSecretPrompt(null);
+                disconnect();
+              }}
+            />
+          )}
+        </div>
+        {showFiles && <FilesPanel sessionId={sessionId} />}
       </div>
     </div>
   );
