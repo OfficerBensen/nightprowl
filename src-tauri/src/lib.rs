@@ -38,7 +38,12 @@ pub fn run() {
             std::fs::create_dir_all(&dir)?;
             let db = db::Db::open(&dir.join("nightprowl.db"))?;
             tracing::info!("connection store opened");
-            let sessions = Arc::new(session::SessionManager::default());
+            // VcXsrv from the Windows installer's resources, started on first use.
+            let xserver = ssh::xserver::BundledXServer::new(
+                app.path().resource_dir().ok().as_deref(),
+                app.path().app_local_data_dir().ok(),
+            );
+            let sessions = Arc::new(session::SessionManager::new(xserver));
             sessions.cards().start_watcher();
             app.manage(AppState {
                 db: Arc::new(db),
@@ -86,7 +91,16 @@ pub fn run() {
             card_cmd::set_pkcs11_module,
             card_cmd::lock_smart_cards,
         ])
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!())
+        .map(|app| {
+            app.run(|app, event| {
+                if let tauri::RunEvent::Exit = event
+                    && let Some(state) = app.try_state::<AppState>()
+                {
+                    state.sessions.xserver().stop();
+                }
+            })
+        });
 
     if let Err(e) = result {
         tracing::error!(error = %e, "tauri runtime failed");

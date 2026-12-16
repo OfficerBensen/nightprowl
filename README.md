@@ -124,7 +124,15 @@ SSH smart-card login needs a PKCS#11 module for your card. Nightprowl auto-detec
 
 ### X11 forwarding
 
-Needs a local X server: on Windows, for example VcXsrv or X410; on macOS, XQuartz. Nightprowl reads `DISPLAY` (and uses `localhost:0` on Windows when it's unset).
+Needs a local X server. The **Windows** build bundles [VcXsrv](https://github.com/marchaesen/vcxsrv): when `DISPLAY` isn't set, the first X11 session starts it on a free display (`:10` and up) with a random MIT-MAGIC-COOKIE-1, so only Nightprowl's forwarded clients can connect, and it stops when Nightprowl exits. Windows Firewall may ask about it once. To use your own X server instead (VcXsrv, X410), set `DISPLAY`, for example `localhost:0`. On macOS use XQuartz; on Linux, your desktop's X server.
+
+Before building on Windows, fetch VcXsrv into `src-tauri/vendor/vcxsrv` (needs [7-Zip](https://www.7-zip.org)):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/fetch-vcxsrv.ps1
+```
+
+The script downloads a pinned release, checks its SHA-256 and unpacks the installer without running it. VcXsrv is GPL-3.0 and ships unmodified as a separate program, with its license and a link to its source.
 
 ## Development
 

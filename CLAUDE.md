@@ -50,7 +50,7 @@ Single user, local only. No cloud sync, no telemetry.
 
 \- Smart cards: SSH login with the card's PIV Authentication key; RDP smart-card redirection so the remote Windows session sees the local reader
 
-\- SSH X11 forwarding, per connection and off by default (ssh/x11.rs): OpenSSH-style fake cookie, swapped for the real Xauthority cookie on the local side; turned off on import
+\- SSH X11 forwarding, per connection and off by default (ssh/x11.rs): OpenSSH-style fake cookie, swapped for the real Xauthority cookie on the local side; turned off on import. Windows builds bundle VcXsrv (ssh/xserver.rs, fetched by scripts/fetch-vcxsrv.ps1 into src-tauri/vendor/), started on first use when DISPLAY is unset with a random -auth cookie, never -ac
 
 \- Appearance (src/lib/appearance.ts, localStorage): light/dark mode following the system by default, palettes per mode, accent color, window and terminal text size (Ctrl +/-/0)
 

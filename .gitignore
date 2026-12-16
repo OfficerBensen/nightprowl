@@ -14,3 +14,5 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 .idea/
+# VcXsrv for the Windows bundle: scripts/fetch-vcxsrv.ps1
+src-tauri/vendor/

@@ -22,7 +22,7 @@ pub const AUTH_PROTOCOL: &str = "MIT-MAGIC-COOKIE-1";
 const SETUP_TIMEOUT: Duration = Duration::from_secs(30);
 const LOCAL_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// X11 display N listens on TCP port 6000 + N.
-const X_TCP_BASE: u16 = 6000;
+pub(crate) const X_TCP_BASE: u16 = 6000;
 
 /// Where the local X server listens.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,7 +101,7 @@ fn xauthority_path() -> Option<PathBuf> {
 }
 
 const FAMILY_LOCAL: u16 = 256;
-const FAMILY_WILD: u16 = 65535;
+pub(crate) const FAMILY_WILD: u16 = 65535;
 
 /// Finds the MIT-MAGIC-COOKIE-1 for display `number` in an Xauthority file: entries
 /// are a big-endian u16 family, then address, number, name and data, each a u16 length
@@ -140,6 +140,12 @@ fn find_cookie(file: &[u8], number: u32) -> Option<Cookie> {
     fallback
 }
 
+/// The cookie data `find_cookie` picks, for tests elsewhere in the crate.
+#[cfg(test)]
+pub(crate) fn find_cookie_data(file: &[u8], number: u32) -> Option<Zeroizing<Vec<u8>>> {
+    find_cookie(file, number).map(|c| c.data)
+}
+
 fn real_cookie(number: u32) -> Option<Cookie> {
     let file = Zeroizing::new(std::fs::read(xauthority_path()?).ok()?);
     find_cookie(&file, number)
@@ -156,6 +162,20 @@ pub struct X11Forward {
 impl X11Forward {
     /// Prepares forwarding to `display_name` (see `local_display`).
     pub fn new(display_name: &str) -> Result<Self, String> {
+        Self::build(display_name, real_cookie)
+    }
+
+    /// Like `new`, with the local server's cookie given (the bundled X server).
+    pub fn with_cookie(display_name: &str, cookie: Zeroizing<Vec<u8>>) -> Result<Self, String> {
+        Self::build(display_name, move |_| {
+            Some(Cookie {
+                name: AUTH_PROTOCOL.as_bytes().to_vec(),
+                data: cookie,
+            })
+        })
+    }
+
+    fn build(display_name: &str, real: impl FnOnce(u32) -> Option<Cookie>) -> Result<Self, String> {
         let display = parse_display(display_name).ok_or_else(|| {
             format!("DISPLAY \"{display_name}\" is not a display this app can use")
         })?;
@@ -168,7 +188,7 @@ impl X11Forward {
         }
         Ok(X11Forward {
             display_name: display_name.to_owned(),
-            real: real_cookie(display.number),
+            real: real(display.number),
             display,
             fake,
         })

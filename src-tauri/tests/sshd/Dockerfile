@@ -10,10 +10,11 @@
 #     -o MACs=hmac-sha1 -o HostKeyAlgorithms=ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa
 # Test-only credentials: user "nightprowl", password "nightprowl". Never expose this port.
 FROM alpine:3.23
-RUN apk add --no-cache openssh-server openssh-sftp-server \
+# xauth and xwininfo: the X11 forwarding test.
+RUN apk add --no-cache openssh-server openssh-sftp-server xauth xwininfo \
  && ssh-keygen -A \
  && adduser -D -s /bin/sh nightprowl \
  && echo "nightprowl:nightprowl" | chpasswd \
- && printf 'PasswordAuthentication yes\nKbdInteractiveAuthentication no\nPermitRootLogin no\n' > /etc/ssh/sshd_config.d/test.conf
+ && printf 'PasswordAuthentication yes\nKbdInteractiveAuthentication no\nPermitRootLogin no\nX11Forwarding yes\n' > /etc/ssh/sshd_config.d/test.conf
 EXPOSE 22
 CMD ["/usr/sbin/sshd", "-D", "-e"]

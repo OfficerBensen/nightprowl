@@ -422,3 +422,57 @@ async fn integration_legacy_server_needs_legacy_profile() {
     assert!(wait_for(&capture, |c| c.output().contains("np-42")).await);
     manager.close(id).unwrap();
 }
+
+/// X11 forwarding to the bundled VcXsrv (Windows only; needs `scripts/fetch-vcxsrv.ps1`
+/// and DISPLAY unset): an X client on the server reaches the local display.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the local OpenSSH container and the bundled VcXsrv"]
+async fn integration_x11_to_bundled_xserver() {
+    use crate::ssh::xserver::BundledXServer;
+
+    let vendor = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor");
+    let auth_dir = std::env::temp_dir().join(format!("np-x11-{}", Uuid::new_v4()));
+    let xserver = BundledXServer::new(Some(&vendor), Some(auth_dir.clone()));
+    assert!(xserver.available(), "run scripts/fetch-vcxsrv.ps1 first");
+    let manager = Arc::new(SessionManager::new(xserver));
+    let capture = Arc::new(Capture::default());
+    let id = Uuid::new_v4();
+    let mut conn = connection(CryptoProfile::Modern);
+    conn.x11_forwarding = true;
+    manager
+        .open_ssh(
+            capture.clone(),
+            Arc::new(Db::open_in_memory().unwrap()),
+            OpenParams {
+                id,
+                connection: conn,
+                secret: Some(Zeroizing::new("nightprowl".into())),
+                cols: 80,
+                rows: 24,
+            },
+        )
+        .unwrap();
+    assert!(wait_for(&capture, |c| c.has(":hostkey")).await);
+    manager.answer_host_key(id, true).unwrap();
+    assert!(
+        wait_for(&capture, |c| c.states().iter().any(|s| s == "connected")).await,
+        "not connected: {:?}",
+        capture.events.lock().unwrap()
+    );
+    manager
+        .input(
+            id,
+            b"xwininfo -root | grep -c Width: | sed s/^/np-x11-/\n".to_vec(),
+        )
+        .unwrap();
+    let ok = wait_for(&capture, |c| c.output().contains("np-x11-1")).await;
+    manager.close(id).unwrap();
+    manager.xserver().stop();
+    let _ = std::fs::remove_dir_all(&auth_dir);
+    assert!(
+        ok,
+        "the X client did not reach the display: {}",
+        capture.output()
+    );
+}

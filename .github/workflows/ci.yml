@@ -51,6 +51,12 @@ jobs:
         with:
           workspaces: src-tauri
 
+      # tauri.windows.conf.json bundles VcXsrv; tauri-build needs the files present.
+      # 7-Zip is preinstalled on the Windows runners.
+      - name: Fetch VcXsrv
+        if: runner.os == 'Windows'
+        run: powershell -ExecutionPolicy Bypass -File scripts/fetch-vcxsrv.ps1
+
       - run: npm ci
       - run: npm run lint
       # tauri::generate_context! needs the built frontend (frontendDist) to exist.

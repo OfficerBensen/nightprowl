@@ -39,6 +39,7 @@ use crate::ssh::client::{
     self, CardAuth, ClientHandler, HostKeyGate, NegotiatedAlgorithms, SessionError,
 };
 use crate::ssh::x11::{self, X11Forward};
+use crate::ssh::xserver::BundledXServer;
 use crate::vnc::{self, VncCmd, VncInfo, VncParams};
 use utf8::Utf8Decoder;
 
@@ -120,6 +121,8 @@ pub struct SessionManager {
     sessions: Mutex<HashMap<Uuid, SessionEntry>>,
     /// Smart-card state shared by every SSH session (and the smart-card commands).
     cards: Arc<CardManager>,
+    /// The X server bundled with the Windows build, for X11 forwarding.
+    xserver: Arc<BundledXServer>,
 }
 
 pub struct OpenParams {
@@ -140,8 +143,19 @@ fn clamp_size(cols: u32, rows: u32) -> (u32, u32) {
 }
 
 impl SessionManager {
+    pub fn new(xserver: BundledXServer) -> Self {
+        SessionManager {
+            xserver: Arc::new(xserver),
+            ..Self::default()
+        }
+    }
+
     pub fn cards(&self) -> &Arc<CardManager> {
         &self.cards
+    }
+
+    pub fn xserver(&self) -> &Arc<BundledXServer> {
+        &self.xserver
     }
 
     fn register(&self, id: Uuid, control: Control) -> AppResult<HostKeyReply> {
@@ -185,9 +199,20 @@ impl SessionManager {
             },
         )?;
         let manager = Arc::clone(self);
+        let xserver = self.xserver.clone();
         tauri::async_runtime::spawn(async move {
             let id = params.id;
-            run_ssh(events, db, params, cards, rx, host_key_reply, handle).await;
+            run_ssh(
+                events,
+                db,
+                params,
+                cards,
+                xserver,
+                rx,
+                host_key_reply,
+                handle,
+            )
+            .await;
             manager.remove(id);
         });
         Ok(())
@@ -427,11 +452,26 @@ impl Emitter {
     }
 }
 
+/// The X11 forwarding target: `DISPLAY` when set, else the bundled X server (Windows
+/// installers), else `localhost:0` on Windows.
+async fn local_x11(xserver: &Arc<BundledXServer>) -> Option<Result<X11Forward, String>> {
+    if std::env::var("DISPLAY").is_ok_and(|d| !d.trim().is_empty()) || !xserver.available() {
+        return x11::local_display().map(|d| X11Forward::new(&d));
+    }
+    let xs = xserver.clone();
+    let started = tauri::async_runtime::spawn_blocking(move || xs.ensure_running())
+        .await
+        .unwrap_or_else(|e| Err(format!("X server start failed: {e}")));
+    Some(started.and_then(|r| X11Forward::with_cookie(&r.display_name, r.cookie)))
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn run_ssh(
     events: Arc<dyn EventSink>,
     db: Arc<Db>,
     params: OpenParams,
     cards: CardAuth,
+    xserver: Arc<BundledXServer>,
     mut rx: mpsc::UnboundedReceiver<SessionCmd>,
     host_key_reply: HostKeyReply,
     handle_slot: HandleSlot,
@@ -460,7 +500,7 @@ async fn run_ssh(
 
     // X11 forwarding, when the connection asks for it and there is a local display.
     let (x11, mut x11_note) = if conn.x11_forwarding {
-        match x11::local_display().map(|d| X11Forward::new(&d)) {
+        match local_x11(&xserver).await {
             Some(Ok(f)) => (Some(Arc::new(f)), None),
             Some(Err(e)) => (None, Some(format!("X11 forwarding is off: {e}."))),
             None => (

@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Appearance settings: light/dark mode that follows the system by default, Midnight, Graphite and Black dark palettes and Paper and Mist light ones, a custom accent color kept readable against the background, window text size (10–22 px) and terminal text size (8–36 px) with Ctrl +/-/0, and terminal cursor style and blink.
 - SSH X11 forwarding, per connection and off by default. The server gets a fake cookie, swapped for the real Xauthority cookie on the local side; X11 channels the session didn't request are refused. Imported connections have it turned off.
+- Windows builds bundle VcXsrv 21.1.16.1 for X11 forwarding. It starts on first use when `DISPLAY` isn't set, on a free display with a random cookie, and stops when the app exits. `scripts/fetch-vcxsrv.ps1` fetches the pinned, hash-checked release for the build.
 - Restyled UI: eyes branding, sidebar grouped by folder with counts and protocol and profile badges, a welcome screen, a transfers bar for every session's SFTP transfers, and an About dialog.
 - Import warns how many connections use the Legacy profile.
 - GitHub Actions CI: lint, fmt, clippy and unit tests on Linux, Windows and macOS, plus integration tests against local containers on Linux.
