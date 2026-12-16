@@ -6,6 +6,8 @@ Nightprowl is single-user and local only: no account, no cloud sync, no telemetr
 
 Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript frontend.
 
+[![CI](https://github.com/OfficerBensen/nightprowl/actions/workflows/ci.yml/badge.svg)](https://github.com/OfficerBensen/nightprowl/actions/workflows/ci.yml)
+
 ## Features
 
 **Connections**
@@ -62,7 +64,7 @@ Each SSH connection picks a profile:
 
 ## Install
 
-Nightprowl doesn't publish prebuilt releases yet. Build it from source (below); `npm run tauri build` produces the installers.
+Prebuilt installers will be published on the [Releases page](https://github.com/OfficerBensen/nightprowl/releases). Until then, build from source (below); `npm run tauri build` produces the installers.
 
 The builds are **unsigned**, so Windows SmartScreen and macOS Gatekeeper will warn the first time you run them.
 
@@ -83,6 +85,8 @@ The builds are **unsigned**, so Windows SmartScreen and macOS Gatekeeper will wa
 ### Run in development
 
 ```sh
+git clone https://github.com/OfficerBensen/nightprowl.git
+cd nightprowl
 npm install
 npm run tauri dev
 ```

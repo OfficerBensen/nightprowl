@@ -41,5 +41,5 @@ First complete build of the app, developed in phases.
 
 - Startup crash caused by xterm.js writing to the frozen `Object.prototype`.
 
-[Unreleased]: #unreleased
-[0.1.0]: #010---2026-12-15
+[Unreleased]: https://github.com/OfficerBensen/nightprowl/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/OfficerBensen/nightprowl/releases/tag/v0.1.0
