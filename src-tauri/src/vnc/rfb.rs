@@ -92,6 +92,11 @@ pub mod security {
     pub const VNC_AUTH: u8 = 2;
     pub const VENCRYPT: u8 = 19;
     pub const APPLE_ARD: u8 = 30;
+    /// UltraVNC's own types: 17 ("Ultra") and 112-117 (MS Logon, SecureVNC plugin and
+    /// friends). None of them is standard, and none is VeNCrypt.
+    pub fn is_ultravnc(t: u8) -> bool {
+        t == 17 || (112..=117).contains(&t)
+    }
 }
 
 /// VeNCrypt subtypes. The TLS* ones are anonymous TLS (no certificate, so no way to
@@ -147,6 +152,12 @@ pub fn choose_security(
         None if offered == [security::APPLE_ARD] => Err(SessionError::new(
             "unsupported",
             "The server requires Apple Remote Desktop sign-in, which is not supported. Enable \"VNC viewers may control screen with password\" in the Mac's Screen Sharing settings.",
+        )),
+        None if offered.iter().any(|&t| security::is_ultravnc(t)) => Err(SessionError::new(
+            "unsupported",
+            format!(
+                "The server is UltraVNC and offers only its own security types ({offered:?}), such as its SecureVNC encryption plugin. Nightprowl encrypts VNC with VeNCrypt, which UltraVNC does not support. Use a VNC server with VeNCrypt (for example TigerVNC), or turn off UltraVNC's encryption plugin and reach it through an SSH tunnel with \"Allow unencrypted\"."
+            ),
         )),
         None => Err(SessionError::new(
             "unsupported",
@@ -477,6 +488,9 @@ mod tests {
             choose_security(&[APPLE_ARD], true, false).unwrap_err().kind,
             "unsupported"
         );
+        let e = choose_security(&[17, 117, 115, 114], true, false).unwrap_err();
+        assert_eq!(e.kind, "unsupported");
+        assert!(e.message.contains("UltraVNC"));
     }
 
     #[test]
