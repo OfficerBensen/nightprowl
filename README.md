@@ -1,0 +1,165 @@
+# Nightprowl
+
+A desktop remote-connection manager for Windows, Linux and macOS. Save your connections, open many sessions at once in tabs, and work over SSH, SFTP, RDP and VNC from one window.
+
+Nightprowl is single-user and local only: no account, no cloud sync, no telemetry. Passwords and passphrases live in your operating system's keyring, never in the app's database.
+
+Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript frontend.
+
+## Features
+
+**Connections**
+- Saved connections with name, protocol, host, port, username, auth method, folder, tags, notes and a per-connection crypto profile
+- Folder tree with search; duplicate, edit and delete
+- Import and export as JSON (secrets are never exported)
+
+**Sessions**
+- Many concurrent sessions, each in its own tab; close, reorder and reconnect tabs
+- After a session ends, press **R** to reconnect or **Enter** to close the tab
+
+**SSH**
+- Password, private key (with passphrase), ssh-agent and smart-card (CAC/PIV) auth
+- xterm.js terminal with resize, copy/paste and clickable links
+- Host key verification with a known-hosts store and clear first-connect and key-changed prompts
+- Negotiated algorithms shown in the session tab's info panel
+- Optional X11 forwarding per connection (off by default)
+
+**SFTP**
+- Runs over the same SSH connection as the terminal, on its own channel, so transfers never block typing
+- Browse remote folders, upload and download files and folders, with progress, cancel and an overwrite prompt
+- Transfers bar listing every session's transfers
+
+**RDP** (IronRDP)
+- NLA or TLS, chosen by the server; a "No NLA" badge when the session is TLS-only
+- The remote desktop follows the tab size; Ctrl+Alt+Del button
+- Smart-card redirection: the remote Windows session sees your local reader
+
+**VNC** (built-in RFB client)
+- VeNCrypt with X.509 by default; Raw, CopyRect, RRE, Hextile and ZRLE encodings; server-side resizing
+- Unencrypted VNC only when you turn on "Allow unencrypted" for that connection, with a "Not encrypted" badge on the tab
+
+**Appearance**
+- Light and dark mode (follows the system by default), several palettes per mode, accent color
+- Window and terminal text size: **Ctrl +**, **Ctrl -**, **Ctrl 0**
+
+## Security
+
+- **Secrets stay in the OS keyring** (Windows Credential Manager, macOS Keychain, Linux Secret Service). SQLite holds only a reference. Secrets are zeroized after use and never logged.
+- **Logs** record connects, disconnects, negotiated algorithms and errors, never session contents.
+- **Changed host keys and certificates are rejected** unless you confirm the change. RDP and VNC server certificates trusted by the OS are accepted; others are pinned on first connect. Trust is decided before any credential is sent.
+- **Smart cards**: the private key never leaves the card; all signing happens on the card through PKCS#11. The PIN is used once to log in and then cleared; the card session ends when the card is removed or you choose "Lock smart cards".
+- **Strict Tauri capabilities and CSP**: the frontend gets only the commands it uses and never opens network sockets.
+
+### SSH crypto profiles
+
+Each SSH connection picks a profile:
+
+| Profile | Use for | Algorithms |
+| --- | --- | --- |
+| **Modern** (default) | Current servers | Kex: mlkem768x25519-sha256, curve25519-sha256, ecdh-sha2-nistp384/256, strict KEX on. Ciphers: chacha20-poly1305, aes256/128-gcm, aes256-ctr (+ ETM SHA-2 MACs). Keys: ed25519, ecdsa, rsa-sha2-512/256 |
+| **FIPS** | Environments that require FIPS algorithms | NIST curves, AES-GCM, ecdsa and rsa-sha2 only; mlkem1024nistp384-sha384 first |
+| **Legacy** | Old network gear | Adds CBC ciphers, SHA-1 MACs and kex, and ssh-rsa. Shows a warning; off by default |
+
+## Install
+
+Nightprowl doesn't publish prebuilt releases yet. Build it from source (below); `npm run tauri build` produces the installers.
+
+The builds are **unsigned**, so Windows SmartScreen and macOS Gatekeeper will warn the first time you run them.
+
+## Building from source
+
+### Prerequisites
+
+- [Rust](https://rustup.rs) stable (the toolchain is pinned in `rust-toolchain.toml`)
+- [Node.js](https://nodejs.org) LTS
+- The [Tauri 2 system prerequisites](https://tauri.app/start/prerequisites/) for your platform
+- **Linux only**, in addition: the PC/SC library, for example on Debian/Ubuntu:
+
+  ```sh
+  sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+    libxdo-dev libssl-dev libdbus-1-dev libpcsclite-dev
+  ```
+
+### Run in development
+
+```sh
+npm install
+npm run tauri dev
+```
+
+### Build a release
+
+```sh
+npm run tauri build
+```
+
+This makes a self-contained executable (frontend and database migrations embedded) and installers in `src-tauri/target/release/bundle/`:
+
+- **Windows**: per-user NSIS installer and MSI (with the WebView2 bootstrapper)
+- **Linux**: deb, rpm and AppImage (depend on pcsc-lite)
+- **macOS**: .app and .dmg
+
+### Smart cards
+
+SSH smart-card login needs a PKCS#11 module for your card. Nightprowl auto-detects OpenSC and ActivClient; you can set another module path in the **Smart cards** dialog. On Linux, the `pcscd` service must be running.
+
+### X11 forwarding
+
+Needs a local X server: on Windows, for example VcXsrv or X410; on macOS, XQuartz. Nightprowl reads `DISPLAY` (and uses `localhost:0` on Windows when it's unset).
+
+## Development
+
+Checks that CI runs on Linux, Windows and macOS:
+
+```sh
+npm run lint
+cd src-tauri
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+### Integration tests
+
+Integration tests run against local containers (OpenSSH, TigerVNC, xrdp) and are marked `#[ignore]`. Start the servers, then run the ignored tests:
+
+```sh
+docker build -t nightprowl-sshd src-tauri/tests/sshd
+docker build -t nightprowl-vnc  src-tauri/tests/vnc
+docker build -t nightprowl-xrdp src-tauri/tests/xrdp
+docker run --rm -d -p 127.0.0.1:2222:22 --name nightprowl-sshd nightprowl-sshd
+docker run --rm -d -p 127.0.0.1:2223:22 --name nightprowl-sshd-legacy nightprowl-sshd \
+  /usr/sbin/sshd -D -e -o KexAlgorithms=diffie-hellman-group14-sha1 -o Ciphers=aes128-cbc \
+  -o MACs=hmac-sha1 -o HostKeyAlgorithms=ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa
+docker run --rm -d -p 127.0.0.1:5901-5903:5901-5903 --name nightprowl-vnc nightprowl-vnc
+docker run --rm -d -p 127.0.0.1:3390:3389 --name nightprowl-xrdp nightprowl-xrdp
+
+cd src-tauri
+cargo test -- --ignored integration
+```
+
+The PKCS#11 token and OS keyring tests stay ignored in CI because they need real hardware and a real keyring.
+
+### Project layout
+
+```
+src/                 React frontend (tabs, terminal, file browser, dialogs)
+src-tauri/src/
+  commands/          Tauri commands (all return Result<T, AppError>)
+  db/                SQLite store: connections, known hosts, certificates, settings
+  secrets/           OS keyring access
+  session/           SessionManager: one tokio task per session
+  ssh/  sftp/        SSH (russh), X11 forwarding, SFTP (russh-sftp)
+  rdp/  vnc/         IronRDP sessions, our own RFB client
+  smartcard/         PKCS#11 (cryptoki) and PC/SC
+src-tauri/migrations Numbered SQL migrations
+src-tauri/tests/     Container definitions for integration tests
+```
+
+### Where data lives
+
+Saved connections, known hosts and pinned certificates are in `nightprowl.db` in the app data folder (on Windows `%APPDATA%\dev.nightprowl.app`, on macOS `~/Library/Application Support/dev.nightprowl.app`, on Linux `~/.local/share/dev.nightprowl.app`). Secrets are in the OS keyring. Appearance settings are in the webview's local storage.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).

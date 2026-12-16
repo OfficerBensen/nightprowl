@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to Nightprowl are recorded here.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Appearance settings: light/dark mode that follows the system by default, Midnight, Graphite and Black dark palettes and Paper and Mist light ones, a custom accent color kept readable against the background, window text size (10–22 px) and terminal text size (8–36 px) with Ctrl +/-/0, and terminal cursor style and blink.
+- SSH X11 forwarding, per connection and off by default. The server gets a fake cookie, swapped for the real Xauthority cookie on the local side; X11 channels the session didn't request are refused. Imported connections have it turned off.
+- Restyled UI: eyes branding, sidebar grouped by folder with counts and protocol and profile badges, a welcome screen, a transfers bar for every session's SFTP transfers, and an About dialog.
+- Import warns how many connections use the Legacy profile.
+- GitHub Actions CI: lint, fmt, clippy and unit tests on Linux, Windows and macOS, plus integration tests against local containers on Linux.
+
+### Fixed
+
+- VNC "Allow unencrypted" was never saved: the setting was reset to Modern on save.
+
+## [0.1.0] - 2026-12-15
+
+First complete build of the app, developed in phases.
+
+### Added
+
+- **Scaffold**: Tauri 2 app with a React + TypeScript + Vite frontend.
+- **Connection store and secrets**: saved connections in SQLite with numbered migrations, folders, tags and notes; passwords and passphrases in the OS keyring only; JSON import and export without secrets.
+- **SSH sessions in tabs** (russh): password, private key, ssh-agent auth; xterm.js terminal with resize, copy/paste and links.
+- **SFTP file transfer** (russh-sftp) over the terminal's SSH connection on its own channel: browse, upload and download files and folders, progress, cancel and an overwrite prompt.
+- **Crypto profiles and host keys**: Modern, FIPS and Legacy SSH profiles; known-hosts store with first-connect and key-changed prompts (a changed key needs an explicit "verified" check); known-hosts manager; negotiated algorithms, host key fingerprint and weak-algorithm warnings in the session tab; RSA host keys under 2048 bits rejected.
+- **RDP** (IronRDP): NLA or TLS, OS-trusted or pinned server certificates checked before credentials are sent, frames sent as raw bytes over a Tauri Channel, desktop that follows the tab size, Ctrl+Alt+Del button.
+- **VNC**: our own RFB client with VeNCrypt X.509 by default, VNC and Plain auth, Raw, CopyRect, RRE, Hextile and ZRLE encodings, server cursors and resizing; unencrypted VNC only with "Allow unencrypted" and a "Not encrypted" badge.
+- **Smart cards (CAC/PIV)**: SSH login with the card's PIV Authentication key through PKCS#11, signing on the card; PIN used once and zeroized; card session ends on removal or "Lock smart cards"; RDP smart-card redirection over RDPDR.
+- **Standalone packaging**: self-contained release executable and installers for Windows (NSIS and MSI), Linux (deb, rpm, AppImage) and macOS (app, dmg). Unsigned.
+- Press R to reconnect or Enter to close a tab after its session ends.
+- Offer to save unsaved edits when Connect is pressed.
+- Ask for the password again after the server rejects it.
+
+### Fixed
+
+- Startup crash caused by xterm.js writing to the frozen `Object.prototype`.
+
+[Unreleased]: #unreleased
+[0.1.0]: #010---2026-12-15
