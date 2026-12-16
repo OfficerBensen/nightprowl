@@ -116,7 +116,7 @@ This makes a self-contained executable (frontend and database migrations embedde
 - **Linux**: deb, rpm and AppImage (depend on pcsc-lite)
 - **macOS**: .app and .dmg
 
-Publishing a GitHub release runs the [Release workflow](.github/workflows/release.yml), which builds the Linux and macOS installers from the release's tag and attaches them. The Windows installers are built locally and uploaded by hand.
+Publishing a GitHub release runs the [Release workflow](.github/workflows/release.yml), which builds the Windows, Linux and macOS installers from the release's tag and attaches them.
 
 ### Smart cards
 
