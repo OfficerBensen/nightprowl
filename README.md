@@ -64,15 +64,15 @@ Each SSH connection picks a profile:
 
 ## Install
 
-Download an installer from the [latest release](https://github.com/OfficerBensen/nightprowl/releases/latest):
+The current version is **0.2.0** ([release notes](https://github.com/OfficerBensen/nightprowl/releases/tag/v0.2.0)). Download an installer:
 
 | Platform | File |
 | --- | --- |
-| Windows (x64) | `Nightprowl_<version>_x64-setup.exe` (per-user, recommended) or `.msi` |
-| Linux (x64) | `.deb` (Debian, Ubuntu), `.rpm` (Fedora, RHEL, openSUSE) or `.AppImage` (any distro) |
-| macOS (Apple silicon and Intel) | `Nightprowl_<version>_universal.dmg` |
+| Windows (x64) | [`Nightprowl_0.2.0_x64-setup.exe`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.2.0/Nightprowl_0.2.0_x64-setup.exe) (per-user, recommended) or [`Nightprowl_0.2.0_x64_en-US.msi`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.2.0/Nightprowl_0.2.0_x64_en-US.msi) |
+| Linux (x64) | [`.deb`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.2.0/Nightprowl_0.2.0_amd64.deb) (Debian, Ubuntu), [`.rpm`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.2.0/Nightprowl-0.2.0-1.x86_64.rpm) (Fedora, RHEL, openSUSE) or [`.AppImage`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.2.0/Nightprowl_0.2.0_amd64.AppImage) (any distro) |
+| macOS (Apple silicon and Intel) | [`Nightprowl_0.2.0_universal.dmg`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.2.0/Nightprowl_0.2.0_universal.dmg) |
 
-Each release also has `SHA256SUMS` files for checking the downloads.
+The Windows installers include VcXsrv for SSH X11 forwarding, so no separate X server is needed. Each release also has `SHA256SUMS` files for checking the downloads. Older versions are on the [releases page](https://github.com/OfficerBensen/nightprowl/releases).
 
 The installers are **unsigned**:
 - **Windows**: SmartScreen warns the first time; choose "More info" → "Run anyway".
