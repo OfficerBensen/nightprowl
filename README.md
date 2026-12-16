@@ -64,9 +64,22 @@ Each SSH connection picks a profile:
 
 ## Install
 
-Prebuilt installers will be published on the [Releases page](https://github.com/OfficerBensen/nightprowl/releases). Until then, build from source (below); `npm run tauri build` produces the installers.
+Download an installer from the [latest release](https://github.com/OfficerBensen/nightprowl/releases/latest):
 
-The builds are **unsigned**, so Windows SmartScreen and macOS Gatekeeper will warn the first time you run them.
+| Platform | File |
+| --- | --- |
+| Windows (x64) | `Nightprowl_<version>_x64-setup.exe` (per-user, recommended) or `.msi` |
+| Linux (x64) | `.deb` (Debian, Ubuntu), `.rpm` (Fedora, RHEL, openSUSE) or `.AppImage` (any distro) |
+| macOS (Apple silicon and Intel) | `Nightprowl_<version>_universal.dmg` |
+
+Each release also has `SHA256SUMS` files for checking the downloads.
+
+The installers are **unsigned**:
+- **Windows**: SmartScreen warns the first time; choose "More info" → "Run anyway".
+- **macOS**: Gatekeeper blocks the app the first time; right-click it in Finder and choose Open.
+- **Linux**: smart cards need the `pcscd` service. The deb and rpm install the PC/SC library; with the AppImage, install pcsc-lite yourself.
+
+Or build from source (below).
 
 ## Building from source
 
@@ -102,6 +115,8 @@ This makes a self-contained executable (frontend and database migrations embedde
 - **Windows**: per-user NSIS installer and MSI (with the WebView2 bootstrapper)
 - **Linux**: deb, rpm and AppImage (depend on pcsc-lite)
 - **macOS**: .app and .dmg
+
+Publishing a GitHub release runs the [Release workflow](.github/workflows/release.yml), which builds the Linux and macOS installers from the release's tag and attaches them. The Windows installers are built locally and uploaded by hand.
 
 ### Smart cards
 
