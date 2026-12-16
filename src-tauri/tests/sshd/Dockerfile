@@ -10,8 +10,11 @@
 #     -o MACs=hmac-sha1 -o HostKeyAlgorithms=ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa
 # Test-only credentials: user "nightprowl", password "nightprowl". Never expose this port.
 FROM alpine:3.23
-# xauth and xwininfo: the X11 forwarding test.
+# xauth and xwininfo: the X11 forwarding test. xeyes, xclock, xterm (with a
+# font): visible windows for trying X11 forwarding by hand, e.g. run `xeyes &`
+# in a Nightprowl tab with X11 forwarding on.
 RUN apk add --no-cache openssh-server openssh-sftp-server xauth xwininfo \
+    xeyes xclock xterm font-misc-misc \
  && ssh-keygen -A \
  && adduser -D -s /bin/sh nightprowl \
  && echo "nightprowl:nightprowl" | chpasswd \
