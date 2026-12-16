@@ -96,7 +96,11 @@ impl BundledXServer {
         cmd.arg(format!(":{number}"))
             .args(["-multiwindow", "-clipboard", "-wgl", "-nolisten", "inet6"])
             .arg("-auth")
-            .arg(&auth_file);
+            .arg(&auth_file)
+            // VcXsrv's built-in window manager connects to its own display as an X
+            // client and finds the cookie through XAUTHORITY; without it the server
+            // refuses it, and the server exits when its window manager does.
+            .env("XAUTHORITY", &auth_file);
         if let Some(dir) = exe.parent() {
             cmd.current_dir(dir);
         }
