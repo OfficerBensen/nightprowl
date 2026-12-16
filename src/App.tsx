@@ -7,6 +7,7 @@ import { SmartCardDialog } from "./components/SmartCardDialog";
 import { AppearanceDialog } from "./components/AppearanceDialog";
 import { DesktopTab } from "./components/DesktopTab";
 import { Sidebar, type Selection } from "./components/Sidebar";
+import { Toolbar } from "./components/Toolbar";
 import { TerminalTab } from "./components/TerminalTab";
 import { TransfersDrawer } from "./components/TransfersDrawer";
 import { fontSizeKey, stepFontSize } from "./lib/appearance";
@@ -150,6 +151,19 @@ export default function App() {
 
   return (
     <div className="shell">
+      <Toolbar
+        onImport={doImport}
+        onExport={doExport}
+        onKnownHosts={() => setShowKnownHosts(true)}
+        onSmartCards={() => setShowSmartCards(true)}
+        onAppearance={() => setShowAppearance(true)}
+        onAbout={() => {
+          ipc
+            .appInfo()
+            .then(setAbout)
+            .catch((e: unknown) => setStatus({ text: errorMessage(e), error: true }));
+        }}
+      />
       <Sidebar
         folders={folders}
         connections={connections}
@@ -162,17 +176,6 @@ export default function App() {
         }}
         onNewConnection={() => open({ kind: "connection", id: null, folderId: selectedFolderId() })}
         onNewFolder={() => open({ kind: "folder", id: null, parentId: selectedFolderId() })}
-        onImport={doImport}
-        onExport={doExport}
-        onKnownHosts={() => setShowKnownHosts(true)}
-        onSmartCards={() => setShowSmartCards(true)}
-        onAppearance={() => setShowAppearance(true)}
-        onAbout={() => {
-          ipc
-            .appInfo()
-            .then(setAbout)
-            .catch((e: unknown) => setStatus({ text: errorMessage(e), error: true }));
-        }}
       />
       {showKnownHosts && <KnownHostsDialog onClose={() => setShowKnownHosts(false)} />}
       {showSmartCards && <SmartCardDialog onClose={() => setShowSmartCards(false)} />}

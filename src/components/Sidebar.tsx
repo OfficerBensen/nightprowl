@@ -1,5 +1,4 @@
 import { useMemo, useState, type ReactNode } from "react";
-import eyes from "../assets/eyes.png";
 import { DEFAULT_PORTS, type Connection, type Folder } from "../lib/ipc";
 
 export type Selection = { kind: "connection"; id: string } | { kind: "folder"; id: string } | null;
@@ -13,12 +12,6 @@ interface Props {
   onConnect: (c: Connection) => void;
   onNewConnection: () => void;
   onNewFolder: () => void;
-  onImport: () => void;
-  onExport: () => void;
-  onKnownHosts: () => void;
-  onSmartCards: () => void;
-  onAppearance: () => void;
-  onAbout: () => void;
 }
 
 /** Key of the group that holds connections outside any folder. */
@@ -178,10 +171,6 @@ export function Sidebar(props: Props) {
 
   return (
     <aside className="sidebar">
-      <div className="brand">
-        <img src={eyes} alt="" />
-        <span>Nightprowl</span>
-      </div>
       <div className="side-actions">
         <input
           type="search"
@@ -231,26 +220,6 @@ export function Sidebar(props: Props) {
           </div>
         )}
       </nav>
-      <div className="side-foot">
-        <button type="button" className="link" onClick={props.onImport}>
-          Import
-        </button>
-        <button type="button" className="link" onClick={props.onExport}>
-          Export
-        </button>
-        <button type="button" className="link" onClick={props.onKnownHosts}>
-          Known hosts
-        </button>
-        <button type="button" className="link" onClick={props.onSmartCards}>
-          Smart cards
-        </button>
-        <button type="button" className="link" onClick={props.onAppearance}>
-          Appearance
-        </button>
-        <button type="button" className="link" onClick={props.onAbout}>
-          About
-        </button>
-      </div>
     </aside>
   );
 }
