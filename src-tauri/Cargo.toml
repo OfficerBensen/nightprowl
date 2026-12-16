@@ -1,6 +1,6 @@
 [package]
 name = "nightprowl"
-version = "0.1.0"
+version = "0.2.0"
 description = "Cross-platform remote-connection manager (SSH, SFTP, RDP, VNC)"
 edition = "2024"
 rust-version = "1.94"

@@ -6,8 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
 ### Added
 
+- App bar across the top of the window: the logo, then Import, Export, Known hosts and Smart cards, with Appearance and About as icons on the right. The sidebar keeps only search and the connection tree.
 - Appearance settings: light/dark mode that follows the system by default, Midnight, Graphite and Black dark palettes and Paper and Mist light ones, a custom accent color kept readable against the background, window text size (10–22 px) and terminal text size (8–36 px) with Ctrl +/-/0, and terminal cursor style and blink.
 - SSH X11 forwarding, per connection and off by default. The server gets a fake cookie, swapped for the real Xauthority cookie on the local side; X11 channels the session didn't request are refused. Imported connections have it turned off.
 - Windows builds bundle VcXsrv 21.1.16.1 for X11 forwarding. It starts on first use when `DISPLAY` isn't set, on a free display with a random cookie, and stops when the app exits. `scripts/fetch-vcxsrv.ps1` fetches the pinned, hash-checked release for the build.
@@ -18,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - VNC "Allow unencrypted" was never saved: the setting was reset to Modern on save.
+- Connecting to an UltraVNC server that offers only its own security types (such as its SecureVNC plugin) showed raw type numbers; the error now says the server is UltraVNC, which has no VeNCrypt, and what to do instead.
 
 ## [0.1.0] - 2026-12-15
 
@@ -42,5 +46,6 @@ First complete build of the app, developed in phases.
 
 - Startup crash caused by xterm.js writing to the frozen `Object.prototype`.
 
-[Unreleased]: https://github.com/OfficerBensen/nightprowl/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/OfficerBensen/nightprowl/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/OfficerBensen/nightprowl/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/OfficerBensen/nightprowl/releases/tag/v0.1.0
