@@ -45,6 +45,7 @@ pub fn run() {
             );
             let sessions = Arc::new(session::SessionManager::new(xserver));
             sessions.cards().start_watcher();
+            app.manage(session_cmd::ReleasedWindows::default());
             app.manage(AppState {
                 db: Arc::new(db),
                 secrets: Arc::new(secrets::KeyringStore),
@@ -53,13 +54,17 @@ pub fn run() {
             });
             Ok(())
         })
-        // A pop-out desktop window ends its session when it closes.
+        // A pop-out desktop window ends its session when it closes, unless the session
+        // went back to a tab.
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event
                 && let Some(id) = window
                     .label()
                     .strip_prefix(session_cmd::DESKTOP_WINDOW_PREFIX)
                 && let Ok(id) = uuid::Uuid::parse_str(id)
+                && !window
+                    .try_state::<session_cmd::ReleasedWindows>()
+                    .is_some_and(|r| r.take(window.label()))
                 && let Some(state) = window.try_state::<AppState>()
             {
                 let _ = state.sessions.close(id);
@@ -87,6 +92,7 @@ pub fn run() {
             session_cmd::vnc_resize,
             session_cmd::attach_desktop,
             session_cmd::open_desktop_window,
+            session_cmd::return_desktop_to_tab,
             session_cmd::session_input,
             session_cmd::session_resize,
             session_cmd::close_session,

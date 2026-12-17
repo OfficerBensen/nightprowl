@@ -25,8 +25,11 @@ interface Props {
   active: boolean;
   onState: (state: SessionState) => void;
   onClose: () => void;
-  /** Pop-out window mode: take over this running session instead of connecting. */
+  /** Take over this running session instead of connecting (a pop-out window, or a tab it
+   * moved back to). */
   attach?: string;
+  /** Shown in a pop-out window: offers "Back to tab"; ending closes the window, not a tab. */
+  inWindow?: boolean;
   /** Offers "Pop out": called once the session has moved to its own window. */
   onPoppedOut?: () => void;
 }
@@ -87,7 +90,16 @@ function desktopSize(el: HTMLElement): { width: number; height: number } {
 }
 
 /** One RDP or VNC desktop on a canvas. Frames arrive as binary messages; input is batched once per animation frame. */
-export function DesktopTab({ protocol, connection, active, onState, onClose, attach, onPoppedOut }: Props) {
+export function DesktopTab({
+  protocol,
+  connection,
+  active,
+  onState,
+  onClose,
+  attach,
+  inWindow = false,
+  onPoppedOut,
+}: Props) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sessionRef = useRef<{ id: string; unlisten: () => void } | null>(null);
@@ -429,6 +441,18 @@ export function DesktopTab({ protocol, connection, active, onState, onClose, att
     onPoppedOut?.();
   }
 
+  /** Pop-out window: hands the session back to the main window, which closes this one. */
+  async function backToTab() {
+    const s = sessionRef.current;
+    if (!s) return;
+    setNotice(null);
+    try {
+      await ipc.returnDesktopToTab(s.id, connRef.current.id);
+    } catch (e) {
+      setNotice(errorMessage(e));
+    }
+  }
+
   /** After the session has ended: R reconnects, Enter closes the tab (as in terminal tabs).
    * A pop-out window cannot reconnect; Enter closes it. */
   function onEndedKey(e: KeyboardEvent<HTMLDivElement>) {
@@ -436,7 +460,7 @@ export function DesktopTab({ protocol, connection, active, onState, onClose, att
     // Only keys pressed on the desktop itself, not in a dialog inside the viewport.
     if (e.target !== viewportRef.current && e.target !== canvasRef.current) return;
     if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
-    if (!attach && (e.key === "r" || e.key === "R")) {
+    if (!inWindow && (e.key === "r" || e.key === "R")) {
       e.preventDefault();
       void connect(null);
     } else if (e.key === "Enter") {
@@ -506,7 +530,16 @@ export function DesktopTab({ protocol, connection, active, onState, onClose, att
         <button type="button" onClick={() => setShowInfo((v) => !v)} aria-pressed={showInfo} disabled={!info}>
           Info
         </button>
-        {ended && attach ? (
+        {inWindow && connected && (
+          <button
+            type="button"
+            onClick={() => void backToTab()}
+            title="Move this desktop back into a tab of the main window"
+          >
+            Back to tab
+          </button>
+        )}
+        {ended && inWindow ? (
           <button type="button" onClick={onClose}>
             Close window
           </button>
@@ -554,7 +587,7 @@ export function DesktopTab({ protocol, connection, active, onState, onClose, att
                 {ended && (
                   <>
                     <br />
-                    {attach ? "Press Enter to close this window." : "Press R to reconnect or Enter to close this tab."}
+                    {inWindow ? "Press Enter to close this window." : "Press R to reconnect or Enter to close this tab."}
                   </>
                 )}
               </p>

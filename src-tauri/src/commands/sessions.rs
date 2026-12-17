@@ -5,8 +5,11 @@
 use std::sync::Arc;
 
 use serde::Serialize;
+use std::collections::HashSet;
+use std::sync::Mutex;
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, State, WebviewUrl, WebviewWindowBuilder};
+
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -156,6 +159,60 @@ pub async fn open_vnc_session(
 /// Label prefix of pop-out desktop windows; the rest of the label is the session id.
 pub const DESKTOP_WINDOW_PREFIX: &str = "desktop-";
 
+/// Pop-out windows whose session moved back to a tab: closing them must not end it.
+#[derive(Default)]
+pub struct ReleasedWindows(Mutex<HashSet<String>>);
+
+impl ReleasedWindows {
+    fn release(&self, label: &str) {
+        if let Ok(mut set) = self.0.lock() {
+            set.insert(label.to_owned());
+        }
+    }
+
+    /// True (once) if the window's session was handed back, so it must stay open.
+    pub fn take(&self, label: &str) -> bool {
+        self.0.lock().is_ok_and(|mut set| set.remove(label))
+    }
+}
+
+/// Event the main window gets when a pop-out asks to go back into a tab.
+const RETURN_EVENT: &str = "desktop:return";
+
+/// From a pop-out window: asks the main window to take its session back into a tab. The
+/// main window then calls `attach_desktop`, which closes this window once the session's
+/// frames go to the tab.
+#[tauri::command]
+pub fn return_desktop_to_tab(
+    app: AppHandle,
+    window: WebviewWindow,
+    session_id: String,
+    connection_id: String,
+) -> AppResult<()> {
+    let id = parse_id(&session_id)?;
+    let connection = Uuid::parse_str(&connection_id)
+        .map_err(|_| AppError::InvalidInput("invalid connection id".into()))?;
+    if window.label() != format!("{DESKTOP_WINDOW_PREFIX}{id}") {
+        return Err(AppError::InvalidInput(
+            "the session belongs to another window".into(),
+        ));
+    }
+    let main = app
+        .get_webview_window(MAIN_WINDOW)
+        .ok_or_else(|| AppError::NotFound("the main window is closed".into()))?;
+    app.emit_to(
+        MAIN_WINDOW,
+        RETURN_EVENT,
+        serde_json::json!({ "sessionId": id, "connectionId": connection }),
+    )
+    .map_err(|e| AppError::Internal(format!("could not reach the main window: {e}")))?;
+    let _ = main.unminimize();
+    let _ = main.set_focus();
+    Ok(())
+}
+
+const MAIN_WINDOW: &str = "main";
+
 /// Moves a connected RDP or VNC session out of its tab into its own resizable window, labelled
 /// `desktop-<session id>`. The window loads the app with `?desktop=<session id>&connection=
 /// <connection id>` and takes the session over with `attach_desktop`; closing it ends the
@@ -219,12 +276,36 @@ pub struct DesktopInfo {
 /// security info, for the window's badges and info panel.
 #[tauri::command]
 pub async fn attach_desktop(
+    app: AppHandle,
+    window: WebviewWindow,
     state: State<'_, AppState>,
+    released: State<'_, ReleasedWindows>,
     session_id: String,
     frames: Channel<InvokeResponseBody>,
 ) -> AppResult<DesktopInfo> {
+    let id = parse_id(&session_id)?;
+    let info = attach(&state, id, frames).await?;
+    // Back in a tab: the pop-out window that had the session closes, leaving it running.
+    let popout = format!("{DESKTOP_WINDOW_PREFIX}{id}");
+    if window.label() != popout
+        && let Some(w) = app.get_webview_window(&popout)
+    {
+        released.release(&popout);
+        if let Err(e) = w.close() {
+            tracing::warn!(error = %e, "could not close the pop-out window");
+        }
+        tracing::info!(session = %id, "desktop moved back to a tab");
+    }
+    Ok(info)
+}
+
+async fn attach(
+    state: &AppState,
+    id: Uuid,
+    frames: Channel<InvokeResponseBody>,
+) -> AppResult<DesktopInfo> {
     let reply = state.sessions.attach_desktop(
-        parse_id(&session_id)?,
+        id,
         Box::new(move |msg| frames.send(InvokeResponseBody::Raw(msg)).is_ok()),
     )?;
     let not_connected = |_| AppError::NotFound("the session is not connected".into());

@@ -38,6 +38,7 @@ export function DesktopWindow({ sessionId, connectionId }: Props) {
           connection={connection}
           active
           attach={sessionId}
+          inWindow
           onState={() => undefined}
           onClose={closeWindow}
         />

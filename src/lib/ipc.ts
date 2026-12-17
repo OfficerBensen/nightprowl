@@ -341,6 +341,10 @@ export const ipc = {
    * with `attachDesktop`. `width` and `height` are the window's starting size. */
   openDesktopWindow: (sessionId: string, connectionId: string, width: number, height: number) =>
     invoke<null>("open_desktop_window", { sessionId, connectionId, width, height }),
+  /** In a pop-out window: asks the main window to take the session back into a tab (it calls
+   * `attachDesktop`, which then closes the pop-out). */
+  returnDesktopToTab: (sessionId: string, connectionId: string) =>
+    invoke<null>("return_desktop_to_tab", { sessionId, connectionId }),
   /** In a pop-out window: sends the session's frames to `frames` from now on (size first, then
    * the whole desktop); resolves to the session's info (one of the two is set). */
   attachDesktop: (sessionId: string, frames: Channel<ArrayBuffer>) =>

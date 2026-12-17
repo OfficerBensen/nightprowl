@@ -22,6 +22,7 @@ const COMMANDS: &[&str] = &[
     "vnc_resize",
     "attach_desktop",
     "open_desktop_window",
+    "return_desktop_to_tab",
     "session_input",
     "session_resize",
     "close_session",

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import eyes from "./assets/eyes.png";
 import { ConnectionEditor } from "./components/ConnectionEditor";
 import { FolderEditor } from "./components/FolderEditor";
@@ -23,6 +24,8 @@ interface SessionTab {
   /** Snapshot taken when the tab opened; refreshed from the saved list while it exists. */
   connection: Connection;
   state: SessionState;
+  /** A running session that came back from a pop-out window: the tab takes it over. */
+  attach?: string;
 }
 
 function reorder<T>(list: T[], from: number, to: number): T[] {
@@ -62,6 +65,34 @@ export default function App() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial load from the backend
     void refresh();
   }, [refresh]);
+
+  const connectionsRef = useRef(connections);
+  useEffect(() => {
+    connectionsRef.current = connections;
+  });
+
+  // A pop-out desktop asked to come back: open a tab that takes its session over.
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let gone = false;
+    void listen<{ sessionId: string; connectionId: string }>("desktop:return", async (e) => {
+      const { sessionId, connectionId } = e.payload;
+      let c = connectionsRef.current.find((x) => x.id === connectionId);
+      if (!c) c = (await ipc.listConnections().catch(() => [])).find((x) => x.id === connectionId);
+      if (!c) return;
+      const tabId = crypto.randomUUID();
+      const connection = c;
+      setTabs((t) => [...t, { tabId, connection, state: "connecting", attach: sessionId }]);
+      setActiveTab(tabId);
+    }).then((u) => {
+      if (gone) u();
+      else unlisten = u;
+    });
+    return () => {
+      gone = true;
+      unlisten?.();
+    };
+  }, []);
 
   // Ctrl +/-/0 change the window text size. Terminals handle these keys themselves (terminal text size).
   useEffect(() => {
@@ -257,7 +288,13 @@ export default function App() {
           // The tab's own protocol decides the view, even if the saved connection is edited later.
           const protocol = t.connection.protocol;
           return protocol === "rdp" || protocol === "vnc" ? (
-            <DesktopTab key={t.tabId} protocol={protocol} {...props} onPoppedOut={() => closeTab(t.tabId)} />
+            <DesktopTab
+              key={t.tabId}
+              protocol={protocol}
+              {...props}
+              attach={t.attach}
+              onPoppedOut={() => closeTab(t.tabId)}
+            />
           ) : (
             <TerminalTab key={t.tabId} {...props} />
           );
