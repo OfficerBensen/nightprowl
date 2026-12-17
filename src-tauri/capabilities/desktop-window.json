@@ -1,0 +1,20 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desktop-window",
+  "description": "Pop-out RDP and VNC desktop windows (desktop-<session id>): take over one session, send its input, resize it, close it. Reads the saved connection list for the window's header; no other commands.",
+  "windows": [
+    "desktop-*"
+  ],
+  "permissions": [
+    "allow-list-connections",
+    "allow-attach-desktop",
+    "allow-rdp-input",
+    "allow-rdp-resize",
+    "allow-vnc-input",
+    "allow-vnc-resize",
+    "allow-close-session",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-close"
+  ]
+}

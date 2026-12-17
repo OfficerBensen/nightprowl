@@ -28,7 +28,7 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, BufReader, ReadHalf};
 use tokio::net::TcpStream;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -37,7 +37,7 @@ use crate::db::Db;
 use crate::db::models::{AuthMethod, Connection, CryptoProfile};
 use crate::db::tls_certs::Service;
 use crate::rdp::FrameSink;
-use crate::rdp::frames::{self, DirtyRegion};
+use crate::rdp::frames::{self, DirtyRegion, SharedFrames};
 use crate::session::{Emitter, HostKeyReply, SessionStatus};
 use crate::ssh::client::SessionError;
 use crate::tls;
@@ -64,7 +64,17 @@ pub fn clamp_desktop_size(width: u32, height: u32) -> (u16, u16) {
 
 pub enum VncCmd {
     Input(Vec<InputEvent>),
-    Resize { width: u16, height: u16 },
+    Resize {
+        width: u16,
+        height: u16,
+    },
+    /// Send frames to another window from now on (the desktop was popped out). The
+    /// reply carries the session's info for that window; it is dropped (an error for
+    /// the caller) if the session is not connected yet.
+    Attach {
+        frames: FrameSink,
+        reply: oneshot::Sender<VncInfo>,
+    },
     Close,
 }
 
@@ -309,6 +319,7 @@ pub async fn run(
     };
     drop(secret);
     let Connected { stream, init, info } = connected;
+    let attach_info = info.clone();
     tracing::info!(
         session = %id,
         security = %info.security,
@@ -329,7 +340,16 @@ pub async fn run(
         vnc: Some(Box::new(info)),
     });
 
-    match active_session(stream, &init, frames, &mut rx, (width, height)).await {
+    match active_session(
+        stream,
+        &init,
+        &attach_info,
+        frames,
+        &mut rx,
+        (width, height),
+    )
+    .await
+    {
         Ok(reason) => {
             tracing::info!(session = %id, ?reason, "vnc disconnected");
             emit.status(&SessionStatus::Closed { exit_status: None });
@@ -359,16 +379,18 @@ enum ReaderEvent {
 async fn active_session(
     stream: BoxStream,
     init: &rfb::ServerInit,
+    info: &VncInfo,
     frames: FrameSink,
     rx: &mut mpsc::UnboundedReceiver<VncCmd>,
     wanted: (u16, u16),
 ) -> Result<EndReason, SessionError> {
     let (read_half, mut writer) = tokio::io::split(stream);
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+    let frames = Arc::new(SharedFrames::new(frames));
     let mut reader = tauri::async_runtime::spawn(read_loop(
         read_half,
         Framebuffer::new(init.width, init.height),
-        frames,
+        Arc::clone(&frames),
         ev_tx,
     ));
     let result = async {
@@ -427,6 +449,16 @@ async fn active_session(
                         // Not known (yet) whether the server can resize; remember it.
                         None => wanted = Some((width, height)),
                     },
+                    Some(VncCmd::Attach { frames: sink, reply }) => {
+                        // If the new window is already gone, the reply is dropped and the
+                        // reader ends the session at its next message.
+                        if frames.replace(sink) {
+                            // A non-incremental request: the server resends the whole
+                            // desktop even if nothing changed.
+                            rfb::send(&mut writer, &rfb::update_request(false, size.0, size.1)).await?;
+                            let _ = reply.send(info.clone());
+                        }
+                    }
                     Some(VncCmd::Close) | None => return Ok(EndReason::User),
                 },
             }
@@ -441,7 +473,7 @@ async fn active_session(
 async fn read_loop(
     read_half: ReadHalf<BoxStream>,
     mut fb: Framebuffer,
-    frames: FrameSink,
+    frames: Arc<SharedFrames>,
     events: mpsc::UnboundedSender<ReaderEvent>,
 ) -> Result<EndReason, SessionError> {
     let mut wire = Wire {
@@ -449,7 +481,7 @@ async fn read_loop(
     };
     let mut zrle = Zrle::default();
     let mut dirty = DirtyRegion::default();
-    if !frames(frames::size_message(fb.width, fb.height)) {
+    if !frames.send(frames::size_message(fb.width, fb.height)) {
         return Ok(EndReason::FrontendGone);
     }
     loop {
@@ -468,7 +500,7 @@ async fn read_loop(
                     return Ok(EndReason::FrontendGone);
                 }
                 if let Some(msg) = dirty.take_message_from(&fb.view())
-                    && !frames(msg)
+                    && !frames.send(msg)
                 {
                     return Ok(EndReason::FrontendGone);
                 }
@@ -500,7 +532,7 @@ async fn read_update<R: tokio::io::AsyncRead + Unpin>(
     fb: &mut Framebuffer,
     zrle: &mut Zrle,
     dirty: &mut DirtyRegion,
-    frames: &FrameSink,
+    frames: &SharedFrames,
     events: &mpsc::UnboundedSender<ReaderEvent>,
 ) -> Result<bool, SessionError> {
     let _pad = wire.u8().await?;
@@ -542,7 +574,7 @@ async fn read_update<R: tokio::io::AsyncRead + Unpin>(
                     ),
                     None => frames::simple_message(frames::POINTER_HIDDEN),
                 };
-                if !frames(msg) {
+                if !frames.send(msg) {
                     return Ok(true);
                 }
             }
@@ -592,7 +624,7 @@ async fn read_update<R: tokio::io::AsyncRead + Unpin>(
 fn resize(
     fb: &mut Framebuffer,
     dirty: &mut DirtyRegion,
-    frames: &FrameSink,
+    frames: &SharedFrames,
     events: &mpsc::UnboundedSender<ReaderEvent>,
     width: u16,
     height: u16,
@@ -602,7 +634,7 @@ fn resize(
     dirty.clear();
     tracing::info!(width, height, "vnc desktop resized");
     let _ = events.send(ReaderEvent::Resized { width, height });
-    Ok(!frames(frames::size_message(width, height)))
+    Ok(!frames.send(frames::size_message(width, height)))
 }
 
 #[cfg(test)]
@@ -627,6 +659,7 @@ mod tests {
             true
         });
         let (tx, mut rx) = mpsc::unbounded_channel();
+        let frames = Arc::new(SharedFrames::new(frames));
         let reader = tokio::spawn(read_loop(read_half, Framebuffer::new(4, 2), frames, tx));
 
         use tokio::io::AsyncWriteExt;
@@ -666,7 +699,7 @@ mod tests {
         let reader = tokio::spawn(read_loop(
             read_half,
             Framebuffer::new(4, 2),
-            Box::new(|_| true),
+            Arc::new(SharedFrames::new(Box::new(|_| true))),
             tx,
         ));
         use tokio::io::AsyncWriteExt;

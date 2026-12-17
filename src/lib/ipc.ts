@@ -337,6 +337,14 @@ export const ipc = {
     frames: Channel<ArrayBuffer>,
   ) => invoke<null>("open_vnc_session", { sessionId, connectionId, width, height, secret, frames }),
   vncInput: (sessionId: string, events: VncInputEvent[]) => invoke<null>("vnc_input", { sessionId, events }),
+  /** Moves a connected RDP or VNC session into its own resizable window, which takes it over
+   * with `attachDesktop`. `width` and `height` are the window's starting size. */
+  openDesktopWindow: (sessionId: string, connectionId: string, width: number, height: number) =>
+    invoke<null>("open_desktop_window", { sessionId, connectionId, width, height }),
+  /** In a pop-out window: sends the session's frames to `frames` from now on (size first, then
+   * the whole desktop); resolves to the session's info (one of the two is set). */
+  attachDesktop: (sessionId: string, frames: Channel<ArrayBuffer>) =>
+    invoke<{ rdp: RdpInfo | null; vnc: VncInfo | null }>("attach_desktop", { sessionId, frames }),
   vncResize: (sessionId: string, width: number, height: number) =>
     invoke<null>("vnc_resize", { sessionId, width, height }),
   sessionInput: (sessionId: string, data: string) => invoke<null>("session_input", { sessionId, data }),

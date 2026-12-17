@@ -87,6 +87,12 @@ enum SessionCmd {
     Close,
 }
 
+/// The answer to `attach_desktop`, per protocol.
+pub enum AttachReply {
+    Rdp(oneshot::Receiver<RdpInfo>),
+    Vnc(oneshot::Receiver<VncInfo>),
+}
+
 pub(crate) type HostKeyReply = Arc<Mutex<Option<oneshot::Sender<bool>>>>;
 /// The authenticated SSH connection, set while the session is connected.
 type HandleSlot = Arc<Mutex<Option<Arc<Handle<ClientHandler>>>>>;
@@ -270,6 +276,31 @@ impl SessionManager {
 
     pub fn vnc_input(&self, id: Uuid, events: Vec<vnc::input::InputEvent>) -> AppResult<()> {
         self.vnc_send(id, VncCmd::Input(events))
+    }
+
+    /// Points an RDP or VNC session's frames at another window; the reply yields the
+    /// session's info once the switch is made (an error if it is not connected).
+    pub fn attach_desktop(&self, id: Uuid, frames: rdp::FrameSink) -> AppResult<AttachReply> {
+        let map = self.sessions.lock().map_err(|_| lock_err())?;
+        let entry = map
+            .get(&id)
+            .ok_or_else(|| AppError::NotFound(format!("session {id}")))?;
+        let ended = || AppError::NotFound(format!("session {id} has ended"));
+        match &entry.control {
+            Control::Rdp { tx } => {
+                let (reply, rx) = oneshot::channel();
+                tx.send(RdpCmd::Attach { frames, reply })
+                    .map_err(|_| ended())?;
+                Ok(AttachReply::Rdp(rx))
+            }
+            Control::Vnc { tx } => {
+                let (reply, rx) = oneshot::channel();
+                tx.send(VncCmd::Attach { frames, reply })
+                    .map_err(|_| ended())?;
+                Ok(AttachReply::Vnc(rx))
+            }
+            Control::Ssh { .. } => Err(AppError::InvalidInput("not a desktop session".into())),
+        }
     }
 
     pub fn vnc_resize(&self, id: Uuid, width: u32, height: u32) -> AppResult<()> {

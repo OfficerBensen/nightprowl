@@ -25,6 +25,10 @@ interface Props {
   active: boolean;
   onState: (state: SessionState) => void;
   onClose: () => void;
+  /** Pop-out window mode: take over this running session instead of connecting. */
+  attach?: string;
+  /** Offers "Pop out": called once the session has moved to its own window. */
+  onPoppedOut?: () => void;
 }
 
 type InputEvent = RdpInputEvent | VncInputEvent;
@@ -83,7 +87,7 @@ function desktopSize(el: HTMLElement): { width: number; height: number } {
 }
 
 /** One RDP or VNC desktop on a canvas. Frames arrive as binary messages; input is batched once per animation frame. */
-export function DesktopTab({ protocol, connection, active, onState, onClose }: Props) {
+export function DesktopTab({ protocol, connection, active, onState, onClose, attach, onPoppedOut }: Props) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sessionRef = useRef<{ id: string; unlisten: () => void } | null>(null);
@@ -103,6 +107,8 @@ export function DesktopTab({ protocol, connection, active, onState, onClose }: P
   const [secretPrompt, setSecretPrompt] = useState<string | null | false>(false);
   const [showInfo, setShowInfo] = useState(false);
   const [desktop, setDesktop] = useState<{ width: number; height: number } | null>(null);
+  /** Why "Pop out" failed. */
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     connRef.current = connection;
@@ -227,6 +233,45 @@ export function DesktopTab({ protocol, connection, active, onState, onClose }: P
     [applyStatus, drawMessage, endSession, protocol],
   );
 
+  /** Pop-out window: takes over a session that a tab connected, then fits it to this window. */
+  const adopt = useCallback(
+    async (id: string) => {
+      endSession();
+      // Called once, on mount, while the status is still "connecting".
+      const gen = genRef.current;
+      const unlisten = await listenSession(id, {
+        onData: () => undefined,
+        onStatus: (s) => {
+          if (sessionRef.current?.id === id) applyStatus(s);
+        },
+        onHostKey: () => undefined,
+      });
+      if (gen !== genRef.current) {
+        unlisten();
+        return;
+      }
+      sessionRef.current = { id, unlisten };
+      const frames = new Channel<ArrayBuffer>();
+      frames.onmessage = (buf) => {
+        if (sessionRef.current?.id === id) drawMessage(buf);
+      };
+      try {
+        const { rdp, vnc } = await ipc.attachDesktop(id, frames);
+        if (sessionRef.current?.id !== id) return;
+        applyStatus({ state: "connected", algorithms: null, rdp, vnc });
+        const viewport = viewportRef.current;
+        if (viewport) {
+          const { width, height } = desktopSize(viewport);
+          void BACKEND[protocol].resize(id, width, height).catch(() => undefined);
+        }
+      } catch (e) {
+        if (sessionRef.current?.id === id)
+          applyStatus({ state: "error", error: { kind: "invalid", message: errorMessage(e) } });
+      }
+    },
+    [applyStatus, drawMessage, endSession, protocol],
+  );
+
   const send = useCallback(
     (events: InputEvent[]) => {
     const s = sessionRef.current;
@@ -258,7 +303,9 @@ export function DesktopTab({ protocol, connection, active, onState, onClose }: P
     const viewport = viewportRef.current;
     if (!viewport) return;
     const c = connRef.current;
-    if (c.authMethod === "password" && !c.hasSecret) setSecretPrompt(null);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- status updates arrive after the backend answers
+    if (attach) void adopt(attach);
+    else if (c.authMethod === "password" && !c.hasSecret) setSecretPrompt(null);
     else void connect(null);
 
     let timer: number | undefined;
@@ -277,7 +324,7 @@ export function DesktopTab({ protocol, connection, active, onState, onClose }: P
       observer.disconnect();
       endSession();
     };
-  }, [connect, endSession, protocol]);
+  }, [adopt, attach, connect, endSession, protocol]);
 
   useEffect(() => {
     if (!active) return;
@@ -352,13 +399,44 @@ export function DesktopTab({ protocol, connection, active, onState, onClose }: P
     canvasRef.current?.focus();
   }
 
-  /** After the session has ended: R reconnects, Enter closes the tab (as in terminal tabs). */
+  /** Moves the session to its own window, sized to the current desktop (within the screen). */
+  async function popOut() {
+    const s = sessionRef.current;
+    const viewport = viewportRef.current;
+    const canvas = canvasRef.current;
+    if (!s || !connectedRef.current || !viewport || !canvas) return;
+    setNotice(null);
+    const bar = viewport.closest(".session")?.querySelector<HTMLElement>(".session-bar");
+    const width = Math.min(canvas.width || viewport.clientWidth, window.screen.availWidth - 40);
+    const height = Math.min(
+      (canvas.height || viewport.clientHeight) + (bar?.offsetHeight ?? 40),
+      window.screen.availHeight - 80,
+    );
+    try {
+      await ipc.openDesktopWindow(s.id, connRef.current.id, width, height);
+    } catch (e) {
+      setNotice(errorMessage(e));
+      return;
+    }
+    if (sessionRef.current !== s) return;
+    // The window owns the session now: let go of it without closing it.
+    genRef.current += 1;
+    sessionRef.current = null;
+    connectedRef.current = false;
+    queueRef.current = [];
+    heldRef.current.clear();
+    s.unlisten();
+    onPoppedOut?.();
+  }
+
+  /** After the session has ended: R reconnects, Enter closes the tab (as in terminal tabs).
+   * A pop-out window cannot reconnect; Enter closes it. */
   function onEndedKey(e: KeyboardEvent<HTMLDivElement>) {
     if (!ended || secretPrompt !== false || hostKey) return;
     // Only keys pressed on the desktop itself, not in a dialog inside the viewport.
     if (e.target !== viewportRef.current && e.target !== canvasRef.current) return;
     if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
-    if (e.key === "r" || e.key === "R") {
+    if (!attach && (e.key === "r" || e.key === "R")) {
       e.preventDefault();
       void connect(null);
     } else if (e.key === "Enter") {
@@ -410,14 +488,29 @@ export function DesktopTab({ protocol, connection, active, onState, onClose }: P
           </span>
         )}
         <span className="muted">{status.state === "error" ? status.error.message : STATE_TEXT[status.state]}</span>
+        {notice && <span className="error" role="alert">{notice}</span>}
         <span className="spacer" />
+        {onPoppedOut && (
+          <button
+            type="button"
+            onClick={() => void popOut()}
+            disabled={!connected}
+            title="Move this desktop to its own window, which you can resize"
+          >
+            Pop out
+          </button>
+        )}
         <button type="button" onClick={sendCtrlAltDel} disabled={!connected} title="Send Ctrl+Alt+Del to the remote desktop">
           Ctrl+Alt+Del
         </button>
         <button type="button" onClick={() => setShowInfo((v) => !v)} aria-pressed={showInfo} disabled={!info}>
           Info
         </button>
-        {ended ? (
+        {ended && attach ? (
+          <button type="button" onClick={onClose}>
+            Close window
+          </button>
+        ) : ended ? (
           <>
             <button type="button" onClick={() => void connect(null)}>
               Reconnect
@@ -461,7 +554,7 @@ export function DesktopTab({ protocol, connection, active, onState, onClose }: P
                 {ended && (
                   <>
                     <br />
-                    Press R to reconnect or Enter to close this tab.
+                    {attach ? "Press Enter to close this window." : "Press R to reconnect or Enter to close this tab."}
                   </>
                 )}
               </p>

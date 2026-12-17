@@ -4,8 +4,9 @@
 
 use std::sync::Arc;
 
+use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, State, WebviewUrl, WebviewWindowBuilder};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -14,9 +15,9 @@ use crate::db::models::{Connection, Protocol};
 use crate::db::repo;
 use crate::error::{AppError, AppResult};
 use crate::rdp::input::{InputEvent, MAX_EVENTS};
-use crate::rdp::{RdpParams, clamp_desktop_size};
+use crate::rdp::{RdpInfo, RdpParams, clamp_desktop_size};
 use crate::secrets::connection_account;
-use crate::session::{EventSink, OpenParams};
+use crate::session::{AttachReply, EventSink, OpenParams};
 use crate::vnc::input::{InputEvent as VncInputEvent, MAX_EVENTS as VNC_MAX_EVENTS};
 use crate::vnc::{self, VncParams};
 
@@ -150,6 +151,93 @@ pub async fn open_vnc_session(
             frames: Box::new(move |msg| frames.send(InvokeResponseBody::Raw(msg)).is_ok()),
         },
     )
+}
+
+/// Label prefix of pop-out desktop windows; the rest of the label is the session id.
+pub const DESKTOP_WINDOW_PREFIX: &str = "desktop-";
+
+/// Moves a connected RDP or VNC session out of its tab into its own resizable window, labelled
+/// `desktop-<session id>`. The window loads the app with `?desktop=<session id>&connection=
+/// <connection id>` and takes the session over with `attach_desktop`; closing it ends the
+/// session (lib.rs). `width` and `height` are the window's starting inner size.
+#[tauri::command]
+pub async fn open_desktop_window(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: String,
+    connection_id: String,
+    width: f64,
+    height: f64,
+) -> AppResult<()> {
+    let id = parse_id(&session_id)?;
+    let connection = {
+        let conn = state.db.lock()?;
+        repo::get_connection_with_ref(&conn, &connection_id)?.0
+    };
+    if !matches!(connection.protocol, Protocol::Rdp | Protocol::Vnc) {
+        return Err(AppError::InvalidInput(
+            "only RDP and VNC desktops can be popped out".into(),
+        ));
+    }
+    let connection_uuid = Uuid::parse_str(&connection.id)
+        .map_err(|_| AppError::InvalidInput("invalid connection id".into()))?;
+    let size = |v: f64, default: f64| {
+        if v.is_finite() {
+            v.clamp(MIN_WINDOW.0, 8192.0)
+        } else {
+            default
+        }
+    };
+    let url = format!("index.html?desktop={id}&connection={connection_uuid}");
+    WebviewWindowBuilder::new(
+        &app,
+        format!("{DESKTOP_WINDOW_PREFIX}{id}"),
+        WebviewUrl::App(url.into()),
+    )
+    .title(format!("{} — Nightprowl", connection.name))
+    .inner_size(size(width, 1024.0), size(height, 768.0).max(MIN_WINDOW.1))
+    .min_inner_size(MIN_WINDOW.0, MIN_WINDOW.1)
+    .resizable(true)
+    .build()
+    .map_err(|e| AppError::Internal(format!("could not open the window: {e}")))?;
+    tracing::info!(session = %id, "desktop moved to its own window");
+    Ok(())
+}
+
+/// Smallest pop-out window (inner size).
+const MIN_WINDOW: (f64, f64) = (480.0, 320.0);
+
+/// Security info of a desktop session that a pop-out window took over; one of the two is set.
+#[derive(Debug, Serialize)]
+pub struct DesktopInfo {
+    pub rdp: Option<RdpInfo>,
+    pub vnc: Option<vnc::VncInfo>,
+}
+
+/// Sends an RDP or VNC session's frames to the calling window's `frames` channel from
+/// now on, starting with the desktop size and the whole desktop. Returns the session's
+/// security info, for the window's badges and info panel.
+#[tauri::command]
+pub async fn attach_desktop(
+    state: State<'_, AppState>,
+    session_id: String,
+    frames: Channel<InvokeResponseBody>,
+) -> AppResult<DesktopInfo> {
+    let reply = state.sessions.attach_desktop(
+        parse_id(&session_id)?,
+        Box::new(move |msg| frames.send(InvokeResponseBody::Raw(msg)).is_ok()),
+    )?;
+    let not_connected = |_| AppError::NotFound("the session is not connected".into());
+    Ok(match reply {
+        AttachReply::Rdp(rx) => DesktopInfo {
+            rdp: Some(rx.await.map_err(not_connected)?),
+            vnc: None,
+        },
+        AttachReply::Vnc(rx) => DesktopInfo {
+            rdp: None,
+            vnc: Some(rx.await.map_err(not_connected)?),
+        },
+    })
 }
 
 /// A password typed at a prompt wins; otherwise the stored one, if any.

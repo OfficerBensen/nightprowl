@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-attach-desktop"
+description = "Enables the attach_desktop command without any pre-configured scope."
+commands.allow = ["attach_desktop"]
+
+[[permission]]
+identifier = "deny-attach-desktop"
+description = "Denies the attach_desktop command without any pre-configured scope."
+commands.deny = ["attach_desktop"]

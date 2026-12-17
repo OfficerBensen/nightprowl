@@ -13,6 +13,8 @@ use ironrdp::graphics::pointer::DecodedPointer;
 use ironrdp::pdu::geometry::InclusiveRectangle;
 use ironrdp::session::image::DecodedImage;
 
+use super::FrameSink;
+
 const RECTS: u8 = 1;
 const SIZE: u8 = 2;
 const POINTER: u8 = 3;
@@ -155,6 +157,70 @@ pub struct FrameView<'a> {
     pub stride: usize,
 }
 
+/// A running session's frame sink, swappable when its desktop moves to another window
+/// (a pop-out). It remembers the last size and pointer messages, so that a new sink starts
+/// with the current desktop size and cursor.
+pub struct SharedFrames {
+    inner: std::sync::Mutex<Shared>,
+}
+
+struct Shared {
+    sink: FrameSink,
+    size: Option<Vec<u8>>,
+    pointer: Option<Vec<u8>>,
+}
+
+impl SharedFrames {
+    pub fn new(sink: FrameSink) -> Self {
+        Self {
+            inner: std::sync::Mutex::new(Shared {
+                sink,
+                size: None,
+                pointer: None,
+            }),
+        }
+    }
+
+    /// Sends one message; false once the frontend's channel is gone.
+    pub fn send(&self, msg: Vec<u8>) -> bool {
+        let Ok(mut g) = self.inner.lock() else {
+            return false;
+        };
+        match msg.first() {
+            Some(&SIZE) => g.size = Some(msg.clone()),
+            Some(&(POINTER | POINTER_DEFAULT | POINTER_HIDDEN)) => g.pointer = Some(msg.clone()),
+            _ => {}
+        }
+        (g.sink)(msg)
+    }
+
+    /// Switches to `sink` and sends it the current size and pointer. The caller then sends
+    /// (or asks the server for) the whole desktop.
+    pub fn replace(&self, sink: FrameSink) -> bool {
+        let Ok(mut g) = self.inner.lock() else {
+            return false;
+        };
+        g.sink = sink;
+        let replay: Vec<Vec<u8>> = [g.size.clone(), g.pointer.clone()]
+            .into_iter()
+            .flatten()
+            .collect();
+        replay.into_iter().all(|m| (g.sink)(m))
+    }
+}
+
+/// The whole desktop as one `Rects` message (for a window that just took the session over).
+pub fn full_image_message(image: &DecodedImage) -> Option<Vec<u8>> {
+    let mut all = DirtyRegion::default();
+    all.add_rect(Rect {
+        x0: 0,
+        y0: 0,
+        x1: image.width(),
+        y1: image.height(),
+    });
+    all.take_message(image)
+}
+
 fn push_u16(out: &mut Vec<u8>, v: u16) {
     out.extend_from_slice(&v.to_le_bytes());
 }
@@ -196,6 +262,35 @@ pub fn pointer_rgba_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_frame_sink_starts_with_the_current_size_and_pointer() {
+        use std::sync::{Arc, Mutex};
+        let first: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
+        let second: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
+        let (a, b) = (first.clone(), second.clone());
+        let shared = SharedFrames::new(Box::new(move |m| {
+            a.lock().unwrap().push(m);
+            true
+        }));
+        assert!(shared.send(size_message(800, 600)));
+        assert!(shared.send(vec![RECTS, 0, 0, 0]));
+        assert!(shared.send(simple_message(POINTER_HIDDEN)));
+        assert!(shared.replace(Box::new(move |m| {
+            b.lock().unwrap().push(m);
+            true
+        })));
+        assert!(shared.send(vec![RECTS, 0, 0, 0]));
+        assert_eq!(first.lock().unwrap().len(), 3);
+        assert_eq!(
+            *second.lock().unwrap(),
+            vec![
+                size_message(800, 600),
+                simple_message(POINTER_HIDDEN),
+                vec![RECTS, 0, 0, 0]
+            ]
+        );
+    }
     use ironrdp::graphics::image_processing::PixelFormat;
 
     fn r(x0: u16, y0: u16, x1: u16, y1: u16) -> Rect {

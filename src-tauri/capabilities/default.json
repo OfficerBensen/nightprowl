@@ -25,6 +25,7 @@
     "allow-open-vnc-session",
     "allow-vnc-input",
     "allow-vnc-resize",
+    "allow-open-desktop-window",
     "allow-session-input",
     "allow-session-resize",
     "allow-close-session",

@@ -257,7 +257,7 @@ export default function App() {
           // The tab's own protocol decides the view, even if the saved connection is edited later.
           const protocol = t.connection.protocol;
           return protocol === "rdp" || protocol === "vnc" ? (
-            <DesktopTab key={t.tabId} protocol={protocol} {...props} />
+            <DesktopTab key={t.tabId} protocol={protocol} {...props} onPoppedOut={() => closeTab(t.tabId)} />
           ) : (
             <TerminalTab key={t.tabId} {...props} />
           );

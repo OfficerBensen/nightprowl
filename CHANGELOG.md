@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Pop out: an RDP or VNC tab can move to its own window without reconnecting. Resizing that window resizes the remote desktop when the server allows it; otherwise the picture is scaled to fit. Closing the window ends the session.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

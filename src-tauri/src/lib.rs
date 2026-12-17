@@ -53,6 +53,18 @@ pub fn run() {
             });
             Ok(())
         })
+        // A pop-out desktop window ends its session when it closes.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event
+                && let Some(id) = window
+                    .label()
+                    .strip_prefix(session_cmd::DESKTOP_WINDOW_PREFIX)
+                && let Ok(id) = uuid::Uuid::parse_str(id)
+                && let Some(state) = window.try_state::<AppState>()
+            {
+                let _ = state.sessions.close(id);
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             conn_cmd::list_connections,
@@ -73,6 +85,8 @@ pub fn run() {
             session_cmd::open_vnc_session,
             session_cmd::vnc_input,
             session_cmd::vnc_resize,
+            session_cmd::attach_desktop,
+            session_cmd::open_desktop_window,
             session_cmd::session_input,
             session_cmd::session_resize,
             session_cmd::close_session,

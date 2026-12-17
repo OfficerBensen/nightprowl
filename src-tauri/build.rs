@@ -1,4 +1,5 @@
-/// Every app command. Each needs an `allow-<command>` entry in capabilities/default.json.
+/// Every app command. Each needs an `allow-<command>` entry in a capability file
+/// (capabilities/default.json for the main window, desktop-window.json for pop-outs).
 const COMMANDS: &[&str] = &[
     "app_info",
     "list_connections",
@@ -19,6 +20,8 @@ const COMMANDS: &[&str] = &[
     "open_vnc_session",
     "vnc_input",
     "vnc_resize",
+    "attach_desktop",
+    "open_desktop_window",
     "session_input",
     "session_resize",
     "close_session",

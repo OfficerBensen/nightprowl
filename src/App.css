@@ -405,3 +405,7 @@ button.swatch:hover:not(:disabled) { background-color: inherit; }
 .stepper { display: flex; align-items: center; gap: 6px; color: var(--text); }
 .stepper > button:not(.link) { width: 30px; padding: 4px 0; font-size: 1.0769rem; line-height: 1; }
 .stepper output { min-width: 48px; text-align: center; font-variant-numeric: tabular-nums; font-size: 1rem; }
+
+/* A popped-out desktop (DesktopWindow) fills its own window. */
+.desktop-window { height: 100%; display: flex; flex-direction: column; background: var(--bg); }
+.desktop-window > p { margin: auto; }

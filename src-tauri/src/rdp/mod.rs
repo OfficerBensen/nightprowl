@@ -41,7 +41,7 @@ use ironrdp::svc::SvcProcessorMessages;
 use ironrdp_tokio::{FramedWrite, TokioFramed};
 use serde::Serialize;
 use tokio::net::TcpStream;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, oneshot};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -51,7 +51,7 @@ use crate::db::tls_certs::Service;
 use crate::session::{Emitter, HostKeyReply, SessionStatus};
 use crate::ssh::client::SessionError;
 use crate::tls;
-use frames::DirtyRegion;
+use frames::{DirtyRegion, SharedFrames};
 use input::InputEvent;
 
 const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -72,7 +72,17 @@ pub fn clamp_desktop_size(width: u32, height: u32) -> (u16, u16) {
 
 pub enum RdpCmd {
     Input(Vec<InputEvent>),
-    Resize { width: u16, height: u16 },
+    Resize {
+        width: u16,
+        height: u16,
+    },
+    /// Send frames to another window from now on (the desktop was popped out), starting
+    /// with the whole desktop. The reply carries the session's info for that window; it
+    /// is dropped (an error for the caller) if the session is not connected yet.
+    Attach {
+        frames: FrameSink,
+        reply: oneshot::Sender<RdpInfo>,
+    },
     Close,
 }
 
@@ -452,11 +462,11 @@ pub async fn run(
     );
     emit.status(&SessionStatus::Connected {
         algorithms: None,
-        rdp: Some(Box::new(info)),
+        rdp: Some(Box::new(info.clone())),
         vnc: None,
     });
 
-    let outcome = active_session(result, framed, &frames, &mut rx, scard_wake).await;
+    let outcome = active_session(result, framed, &info, frames, &mut rx, scard_wake).await;
     match outcome {
         Ok(reason) => {
             tracing::info!(session = %id, ?reason, "rdp disconnected");
@@ -487,10 +497,12 @@ async fn write(writer: &mut impl FramedWrite, frame: &[u8]) -> Result<(), Sessio
 async fn active_session(
     result: ConnectionResult,
     framed: Framed,
-    frames: &FrameSink,
+    info: &RdpInfo,
+    frames: FrameSink,
     rx: &mut mpsc::UnboundedReceiver<RdpCmd>,
     scard_wake: Option<Arc<Notify>>,
 ) -> Result<EndReason, SessionError> {
+    let frames = SharedFrames::new(frames);
     let has_scard = scard_wake.is_some();
     let scard_wake = scard_wake.unwrap_or_default();
     let mut image = DecodedImage::new(
@@ -516,7 +528,7 @@ async fn active_session(
     let mut flush = tokio::time::interval(FLUSH_INTERVAL);
     flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
-    if !frames(frames::size_message(image.width(), image.height())) {
+    if !frames.send(frames::size_message(image.width(), image.height())) {
         return Ok(EndReason::FrontendGone);
     }
 
@@ -537,13 +549,13 @@ async fn active_session(
                         ActiveStageOutput::ResponseFrame(frame) => write(&mut writer, &frame).await?,
                         ActiveStageOutput::GraphicsUpdate(r) if !had_damage => dirty.add(&r),
                         ActiveStageOutput::PointerDefault => {
-                            frames(frames::simple_message(frames::POINTER_DEFAULT));
+                            frames.send(frames::simple_message(frames::POINTER_DEFAULT));
                         }
                         ActiveStageOutput::PointerHidden => {
-                            frames(frames::simple_message(frames::POINTER_HIDDEN));
+                            frames.send(frames::simple_message(frames::POINTER_HIDDEN));
                         }
                         ActiveStageOutput::PointerBitmap(p) => {
-                            frames(frames::pointer_message(&p));
+                            frames.send(frames::pointer_message(&p));
                         }
                         ActiveStageOutput::Terminate(reason) => {
                             return Ok(match reason {
@@ -585,7 +597,7 @@ async fn active_session(
                                         image = DecodedImage::new(PixelFormat::RgbA32, desktop_size.width, desktop_size.height);
                                         dirty.clear();
                                         tracing::info!(width = desktop_size.width, height = desktop_size.height, "rdp desktop resized");
-                                        if !frames(frames::size_message(desktop_size.width, desktop_size.height)) {
+                                        if !frames.send(frames::size_message(desktop_size.width, desktop_size.height)) {
                                             return Ok(EndReason::FrontendGone);
                                         }
                                         break;
@@ -618,7 +630,7 @@ async fn active_session(
             }
             _ = flush.tick(), if !dirty.is_empty() => {
                 if let Some(msg) = dirty.take_message(&image)
-                    && !frames(msg)
+                    && !frames.send(msg)
                 {
                     return Ok(EndReason::FrontendGone);
                 }
@@ -653,6 +665,18 @@ async fn active_session(
                         Some(Err(e)) => tracing::warn!(error = %e.report(), "could not encode a resize"),
                         // Display Control is not available (yet); the desktop keeps its size.
                         None => {}
+                    }
+                }
+                Some(RdpCmd::Attach { frames: sink, reply }) => {
+                    // If the new window is already gone, the reply is dropped and the
+                    // session ends at the next frame.
+                    if frames.replace(sink) {
+                        // Pending damage is covered by the full image.
+                        dirty.clear();
+                        if let Some(msg) = frames::full_image_message(&image) {
+                            frames.send(msg);
+                        }
+                        let _ = reply.send(info.clone());
                     }
                 }
                 Some(RdpCmd::Close) | None => {
