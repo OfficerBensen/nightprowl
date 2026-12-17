@@ -150,3 +150,29 @@ Show the negotiated algorithms in the session tab's info panel.
 
 \- \[x] Phase 8 — standalone app: `npm run tauri build` makes a self-contained release exe (frontend and migrations embedded) and installers (Windows NSIS per-user + MSI with the WebView2 bootstrapper; Linux deb/rpm/AppImage depend on pcsc-lite; macOS app/dmg). Unsigned.
 
+
+\## Next release (0.3.0) — TODO
+
+All of these are planned for 0.3.0. Tick each one off here when it lands.
+
+\- \[ ] Shared clipboard for RDP and VNC, opt-in per connection (clipboard contents can hold secrets; never log them)
+
+\- \[ ] Full screen for pop-out desktop windows (F11 and a button)
+
+\- \[ ] Desktop scaling choice: fit to window (today's behavior) or 1:1 with scrollbars
+
+\- \[ ] Pop-out windows remember their size and position per connection
+
+\- \[ ] SSH jump hosts (ProxyJump), with host-key checks on every hop
+
+\- \[ ] SSH port forwarding (local, remote, SOCKS), saved per connection
+
+\- \[ ] Offer "tunnel over SSH" for unencrypted VNC connections (builds on port forwarding)
+
+\- \[ ] Automatic reconnect with a short countdown when a session drops
+
+\- \[ ] Code signing for release builds (Windows Authenticode, macOS Developer ID + notarization)
+
+\- \[ ] Terminal extras: split panes, type into several SSH tabs at once, saved command snippets
+
+\- \[ ] Quick connect: Ctrl+K box that searches saved connections and opens one
