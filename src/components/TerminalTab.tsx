@@ -259,6 +259,8 @@ export function TerminalTab({ tabId, connection, active, focused, inSplit, onSta
         setBroadcasting(tabIdRef.current, !isBroadcasting(tabIdRef.current));
         return false;
       }
+      // Ctrl+Shift+K is Quick connect (the app handles it); plain Ctrl+K stays the shell's.
+      if (ev.code === "KeyK") return false;
       if (ev.code === "KeyC") {
         if (term.hasSelection()) void navigator.clipboard.writeText(term.getSelection()).catch(() => undefined);
         return false;

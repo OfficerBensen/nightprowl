@@ -12,8 +12,10 @@ import { Toolbar } from "./components/Toolbar";
 import { TerminalTab } from "./components/TerminalTab";
 import { TransfersDrawer } from "./components/TransfersDrawer";
 import { SnippetsDialog } from "./components/SnippetsDialog";
+import { QuickConnect } from "./components/QuickConnect";
 import { fontSizeKey, stepFontSize } from "./lib/appearance";
 import { useBroadcast } from "./lib/broadcast";
+import { noteConnectionOpened } from "./lib/connectionSearch";
 import { errorMessage, ipc, type AppInfo, type Connection, type Folder, type SessionState } from "./lib/ipc";
 import {
   MAX_PANES,
@@ -70,6 +72,9 @@ export default function App() {
   const [showSmartCards, setShowSmartCards] = useState(false);
   const [showAppearance, setShowAppearance] = useState(false);
   const [showSnippets, setShowSnippets] = useState(false);
+  const [showQuick, setShowQuick] = useState(false);
+  /** What had the keyboard before Quick connect opened, to give it back if nothing is opened. */
+  const quickReturnRef = useRef<HTMLElement | null>(null);
   const [about, setAbout] = useState<AppInfo | null>(null);
   // Bumped to remount an editor when the same item is reopened.
   const [paneKey, setPaneKey] = useState(0);
@@ -141,6 +146,34 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Quick connect: Ctrl+K anywhere but a terminal (where Ctrl+K is the shell's) or a remote desktop (whose keys go to
+  // the server); Ctrl+Shift+K in a terminal too. Pressing it again closes the box.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== "KeyK" || !(e.ctrlKey || e.metaKey) || e.altKey || e.repeat) return;
+      const el = e.target instanceof Element ? e.target : null;
+      if (el?.closest(".desktop-canvas")) return;
+      if (!e.shiftKey && el?.closest(".xterm")) return;
+      e.preventDefault();
+      setShowQuick((open) => {
+        if (open) return false;
+        // Not over another app dialog.
+        if (document.querySelector(".overlay-window:not(.quick-overlay)")) return false;
+        quickReturnRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        return true;
+      });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  function closeQuick(restoreFocus: boolean) {
+    setShowQuick(false);
+    const el = quickReturnRef.current;
+    quickReturnRef.current = null;
+    if (restoreFocus && el?.isConnected) requestAnimationFrame(() => el.focus());
+  }
+
   const open = (p: Pane) => {
     setStatus(null);
     setActivePage(null);
@@ -162,6 +195,7 @@ export default function App() {
         : null;
 
   function connect(c: Connection) {
+    noteConnectionOpened(c.id);
     const tabId = crypto.randomUUID();
     const page = onePane(tabId);
     setTabs((t) => [...t, { tabId, connection: c, state: "connecting" }]);
@@ -319,6 +353,21 @@ export default function App() {
       {showSmartCards && <SmartCardDialog onClose={() => setShowSmartCards(false)} />}
       {showAppearance && <AppearanceDialog onClose={() => setShowAppearance(false)} />}
       {showSnippets && <SnippetsDialog onClose={() => setShowSnippets(false)} />}
+      {showQuick && (
+        <QuickConnect
+          connections={connections}
+          folders={folders}
+          onConnect={(c) => {
+            closeQuick(false);
+            connect(c);
+          }}
+          onEdit={(c) => {
+            closeQuick(false);
+            open({ kind: "connection", id: c.id, folderId: null });
+          }}
+          onClose={() => closeQuick(true)}
+        />
+      )}
       {about && <AboutDialog info={about} onClose={() => setAbout(null)} />}
       <main className="workspace">
         <div className="tabbar" role="tablist" aria-label="Sessions">
@@ -532,6 +581,7 @@ function Welcome({ onNewConnection }: { onNewConnection: () => void }) {
         New connection
       </button>
       <ul className="tips">
+        <li>Ctrl+K (Ctrl+Shift+K in a terminal) finds a saved connection by name, host or tag and opens it.</li>
         <li>Open the same host as many times as you like; every tab is its own session. Drag tabs to reorder them.</li>
         <li>In a terminal, Ctrl+Shift+C copies the selection and Ctrl+Shift+V pastes. Ctrl+click opens a link.</li>
         <li>Split a terminal with Alt+Shift+Plus or Alt+Shift+Minus; Broadcast (Ctrl+Shift+B) types into several at once; Ctrl+Shift+S types a saved snippet.</li>

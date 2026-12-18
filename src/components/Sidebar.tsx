@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { DEFAULT_PORTS, type Connection, type Folder } from "../lib/ipc";
+import { matches, target } from "../lib/connectionSearch";
+import type { Connection, Folder } from "../lib/ipc";
 
 export type Selection = { kind: "connection"; id: string } | { kind: "folder"; id: string } | null;
 
@@ -16,20 +17,6 @@ interface Props {
 
 /** Key of the group that holds connections outside any folder. */
 const UNGROUPED = "";
-
-function matches(c: Connection, q: string): boolean {
-  const hay = [c.name, c.host, c.username, c.protocol, c.notes, ...c.tags].join("\n").toLowerCase();
-  return q
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-    .every((term) => hay.includes(term));
-}
-
-function target(c: Connection): string {
-  const port = c.port !== DEFAULT_PORTS[c.protocol] ? `:${c.port}` : "";
-  return `${c.username ? `${c.username}@` : ""}${c.host}${port}`;
-}
 
 /** Legacy means weak SSH algorithms, or, for VNC, that unencrypted VNC is allowed. */
 function profileBadge(c: Connection): ReactNode {

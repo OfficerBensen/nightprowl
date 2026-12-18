@@ -1,0 +1,66 @@
+import { DEFAULT_PORTS, type Connection } from "./ipc";
+
+/** Every word of the query appears in the name, host, user, protocol, notes or tags. */
+export function matches(c: Connection, q: string): boolean {
+  const hay = [c.name, c.host, c.username, c.protocol, c.notes, ...c.tags].join("\n").toLowerCase();
+  return q
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((term) => hay.includes(term));
+}
+
+/** user@host, with the port only when it is not the protocol's default. */
+export function target(c: Connection): string {
+  const port = c.port !== DEFAULT_PORTS[c.protocol] ? `:${c.port}` : "";
+  return `${c.username ? `${c.username}@` : ""}${c.host}${port}`;
+}
+
+/** How well the query fits a connection: lower is better. Name matches rank above host matches, which rank above the rest. */
+function score(c: Connection, q: string): number {
+  const name = c.name.toLowerCase();
+  const host = c.host.toLowerCase();
+  if (name === q) return 0;
+  if (name.startsWith(q)) return 1;
+  if (name.split(/[\s\-_.]+/).some((w) => w.startsWith(q))) return 2;
+  if (name.includes(q)) return 3;
+  if (host.startsWith(q) || `${c.username}@${host}`.startsWith(q)) return 4;
+  return 5;
+}
+
+/** Connections that match the query, best first; ties go to the most recently opened, then by name. With no query,
+ * the recently opened ones come first, then the rest by name. */
+export function rankConnections(connections: Connection[], query: string, recent: string[]): Connection[] {
+  const q = query.trim().toLowerCase();
+  const recency = new Map(recent.map((id, i) => [id, i]));
+  const rec = (c: Connection) => recency.get(c.id) ?? Number.MAX_SAFE_INTEGER;
+  const byName = (a: Connection, b: Connection) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+  if (!q) return [...connections].sort((a, b) => rec(a) - rec(b) || byName(a, b));
+  return connections
+    .filter((c) => matches(c, q))
+    .map((c) => ({ c, s: score(c, q) }))
+    .sort((a, b) => a.s - b.s || rec(a.c) - rec(b.c) || byName(a.c, b.c))
+    .map((x) => x.c);
+}
+
+// Recently opened connections, newest first: only their ids, in localStorage (nothing secret).
+const RECENT_KEY = "nightprowl.recentConnections";
+const RECENT_MAX = 10;
+
+export function recentConnections(): string[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, RECENT_MAX) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function noteConnectionOpened(id: string): void {
+  try {
+    const next = [id, ...recentConnections().filter((x) => x !== id)].slice(0, RECENT_MAX);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  } catch {
+    // Storage full or unavailable: the order just isn't remembered.
+  }
+}
