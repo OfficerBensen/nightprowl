@@ -40,6 +40,7 @@ use crate::smartcard::{self, CardManager};
 use crate::ssh::client::{
     self, CardAuth, ClientHandler, HostKeyGate, NegotiatedAlgorithms, SessionError,
 };
+use crate::ssh::forward::{self, ForwardStatus, RemoteRoutes};
 use crate::ssh::x11::{self, X11Forward};
 use crate::ssh::xserver::BundledXServer;
 use crate::vnc::{self, VncCmd, VncInfo, VncParams};
@@ -60,6 +61,8 @@ impl EventSink for tauri::AppHandle {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
+// A status is built, serialized once and dropped; boxing `Connected` would buy nothing.
+#[allow(clippy::large_enum_variant)]
 pub enum SessionStatus {
     Connecting,
     /// Waiting for the user to accept or reject the host key.
@@ -76,6 +79,9 @@ pub enum SessionStatus {
         /// SSH only: the jump hosts on the way, outermost first.
         #[serde(skip_serializing_if = "Vec::is_empty", default)]
         jump_hosts: Vec<JumpHostInfo>,
+        /// SSH only: the connection's port forwards and whether each one started.
+        #[serde(skip_serializing_if = "Vec::is_empty", default)]
+        forwards: Vec<ForwardStatus>,
     },
     #[serde(rename_all = "camelCase")]
     Closed {
@@ -646,7 +652,7 @@ async fn open_hop(
         Box::new(move |req: client::HostKeyRequest| ask_emit.ask_host_key(&reply, &req)),
     )
     .for_jump_host(&conn.name);
-    let mut connected = client::connect(&conn, Arc::new(gate), None, via)
+    let mut connected = client::connect(&conn, Arc::new(gate), None, Arc::default(), via)
         .await
         .map_err(|e| jump_error(&conn.name, e))?;
     emit.status(&SessionStatus::Authenticating);
@@ -776,50 +782,55 @@ async fn run_ssh(
         (None, None)
     };
 
+    // Remote forwards' connections come back through the handler; routes are added as
+    // the server grants each forward.
+    let routes = Arc::new(RemoteRoutes::default());
+
     // The user may close the tab while we connect; watch for that.
     // Jump hosts stay connected for as long as the session: each carries the next.
     let mut hops: Vec<Handle<ClientHandler>> = Vec::new();
     let mut hop_info: Vec<JumpHostInfo> = Vec::new();
-    let connect =
-        async {
-            for hop in jump_hosts {
-                let name = hop.connection.name.clone();
-                let via = hops.last().zip(hop_info.last()).map(|(h, i)| client::Via {
-                    handle: h,
-                    name: &i.name,
-                });
-                emit.status(&SessionStatus::Connecting);
-                let (handle, info) = open_hop(&emit, &db, &replies, &cards, hop, via).await?;
-                tracing::debug!(jump_host = %name, "jump host ready");
-                hops.push(handle);
-                hop_info.push(info);
-            }
-            emit.status(&SessionStatus::Connecting);
+    let connect = async {
+        for hop in jump_hosts {
+            let name = hop.connection.name.clone();
             let via = hops.last().zip(hop_info.last()).map(|(h, i)| client::Via {
                 handle: h,
                 name: &i.name,
             });
-            let mut connected = client::connect(&conn, gate, x11.clone(), via).await?;
-            emit.status(&SessionStatus::Authenticating);
-            client::authenticate(&mut connected.handle, &conn, secret, &cards).await?;
-            let mut channel = connected.handle.channel_open_session().await.map_err(|e| {
+            emit.status(&SessionStatus::Connecting);
+            let (handle, info) = open_hop(&emit, &db, &replies, &cards, hop, via).await?;
+            tracing::debug!(jump_host = %name, "jump host ready");
+            hops.push(handle);
+            hop_info.push(info);
+        }
+        emit.status(&SessionStatus::Connecting);
+        let via = hops.last().zip(hop_info.last()).map(|(h, i)| client::Via {
+            handle: h,
+            name: &i.name,
+        });
+        let mut connected = client::connect(&conn, gate, x11.clone(), routes.clone(), via).await?;
+        emit.status(&SessionStatus::Authenticating);
+        client::authenticate(&mut connected.handle, &conn, secret, &cards).await?;
+        let mut channel =
+            connected.handle.channel_open_session().await.map_err(|e| {
                 SessionError::new("protocol", format!("could not open a channel: {e}"))
             })?;
-            channel
-                .request_pty(false, "xterm-256color", cols, rows, 0, 0, &[])
-                .await
-                .map_err(|e| {
-                    SessionError::new("protocol", format!("could not request a terminal: {e}"))
-                })?;
-            let x11_note = match &x11 {
-                Some(f) => Some(request_x11(&mut channel, f).await?),
-                None => None,
-            };
-            channel.request_shell(false).await.map_err(|e| {
-                SessionError::new("protocol", format!("could not start a shell: {e}"))
+        channel
+            .request_pty(false, "xterm-256color", cols, rows, 0, 0, &[])
+            .await
+            .map_err(|e| {
+                SessionError::new("protocol", format!("could not request a terminal: {e}"))
             })?;
-            Ok::<_, SessionError>((connected, channel, x11_note))
+        let x11_note = match &x11 {
+            Some(f) => Some(request_x11(&mut channel, f).await?),
+            None => None,
         };
+        channel
+            .request_shell(false)
+            .await
+            .map_err(|e| SessionError::new("protocol", format!("could not start a shell: {e}")))?;
+        Ok::<_, SessionError>((connected, channel, x11_note))
+    };
     let early_close = async {
         loop {
             match rx.recv().await {
@@ -864,15 +875,20 @@ async fn run_ssh(
     if let Ok(mut slot) = handle_slot.lock() {
         *slot = Some(handle.clone());
     }
+    let (running_forwards, forwards) = forward::start(&handle, &routes, &conn.port_forwards).await;
     emit.status(&SessionStatus::Connected {
         algorithms,
         rdp: None,
         vnc: None,
         jump_hosts: hop_info,
+        forwards: forwards.clone(),
     });
 
     if let Some(note) = x11_note {
         emit.data(format!("\x1b[90m[{note}]\x1b[0m\r\n"));
+    }
+    for f in &forwards {
+        emit.data(format!("\x1b[90m[{}]\x1b[0m\r\n", f.describe()));
     }
 
     let mut decoder = Utf8Decoder::default();
@@ -907,6 +923,8 @@ async fn run_ssh(
     if let Ok(mut slot) = handle_slot.lock() {
         slot.take();
     }
+    // Stops the listeners and the connections going through them.
+    drop(running_forwards);
     let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
     // Innermost first: each jump host carried the one after it.
     for hop in hops.into_iter().rev() {

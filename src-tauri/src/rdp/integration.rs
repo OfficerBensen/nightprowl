@@ -39,6 +39,7 @@ fn connection() -> Connection {
         shared_clipboard: false,
         desktop_scaling: crate::db::models::DesktopScaling::Fit,
         jump_host_id: None,
+        port_forwards: Vec::new(),
         has_secret: true,
         created_at: 0,
         updated_at: 0,

@@ -88,6 +88,7 @@ pub(crate) fn connection(profile: CryptoProfile) -> Connection {
         shared_clipboard: false,
         desktop_scaling: crate::db::models::DesktopScaling::Fit,
         jump_host_id: None,
+        port_forwards: Vec::new(),
         has_secret: true,
         created_at: 0,
         updated_at: 0,
@@ -589,4 +590,171 @@ async fn integration_jump_host() {
             "port {port}"
         );
     }
+}
+
+/// Reads from `s` until `want` shows up (or a few seconds pass).
+async fn read_until(s: &mut tokio::net::TcpStream, want: &str) -> String {
+    use tokio::io::AsyncReadExt;
+    let mut got = Vec::new();
+    let mut buf = [0u8; 512];
+    for _ in 0..50 {
+        if String::from_utf8_lossy(&got).contains(want) {
+            break;
+        }
+        match tokio::time::timeout(Duration::from_millis(100), s.read(&mut buf)).await {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => got.extend_from_slice(&buf[..n]),
+            Ok(Err(_)) => break,
+            Err(_) => {}
+        }
+    }
+    String::from_utf8_lossy(&got).into_owned()
+}
+
+/// Local, SOCKS and remote forwards on one session. The local and SOCKS forwards reach the
+/// container's own sshd (its banner proves the bytes went through); the remote forward is
+/// reached from a shell on the server with busybox nc.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the local OpenSSH container"]
+async fn integration_port_forwards() {
+    use crate::db::models::{ForwardKind, PortForward};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let free = || {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    };
+    let (local_port, socks_port) = (free(), free());
+    // The service here that the remote forward leads to.
+    let service = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let service_port = service.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = service.accept().await {
+            let _ = s.write_all(b"np-from-here\n").await;
+        }
+    });
+    let forward = |kind, bind_port, target_host: &str, target_port, enabled| PortForward {
+        kind,
+        bind_address: if kind == ForwardKind::Remote {
+            "localhost"
+        } else {
+            "127.0.0.1"
+        }
+        .into(),
+        bind_port,
+        target_host: target_host.into(),
+        target_port,
+        enabled,
+    };
+    let mut conn = connection(CryptoProfile::Modern);
+    conn.port_forwards = vec![
+        forward(ForwardKind::Local, local_port, "127.0.0.1", 22, true),
+        forward(ForwardKind::Dynamic, socks_port, "", 0, true),
+        forward(ForwardKind::Remote, 0, "127.0.0.1", service_port, true),
+        forward(ForwardKind::Local, free(), "127.0.0.1", 22, false),
+    ];
+
+    let manager = Arc::new(SessionManager::default());
+    let capture = Arc::new(Capture::default());
+    let id = Uuid::new_v4();
+    manager
+        .open_ssh(
+            capture.clone(),
+            Arc::new(Db::open_in_memory().unwrap()),
+            OpenParams {
+                id,
+                connection: conn,
+                secret: Some(Zeroizing::new("nightprowl".into())),
+                cols: 80,
+                rows: 24,
+                jump_hosts: Vec::new(),
+            },
+        )
+        .unwrap();
+    assert!(wait_for(&capture, |c| c.has(":hostkey")).await);
+    manager.answer_host_key(id, true).unwrap();
+    assert!(
+        wait_for(&capture, |c| c.states().iter().any(|s| s == "connected")).await,
+        "not connected: {:?}",
+        capture.events.lock().unwrap()
+    );
+
+    // The disabled forward is not started; the others all are.
+    let status = capture.last_status();
+    let forwards = status["forwards"].as_array().unwrap().clone();
+    assert_eq!(forwards.len(), 3, "{forwards:?}");
+    assert!(
+        forwards.iter().all(|f| f["error"].is_null()),
+        "{forwards:?}"
+    );
+    let remote_listen = forwards[2]["listen"].as_str().unwrap();
+    let remote_port: u16 = remote_listen.rsplit_once(':').unwrap().1.parse().unwrap();
+    assert_ne!(remote_port, 0);
+
+    // Local forward.
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", local_port))
+        .await
+        .unwrap();
+    assert!(
+        read_until(&mut s, "SSH-2.0-")
+            .await
+            .contains("SSH-2.0-OpenSSH")
+    );
+
+    // SOCKS5, by name.
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", socks_port))
+        .await
+        .unwrap();
+    s.write_all(&[5, 1, 0]).await.unwrap();
+    let mut greeting = [0u8; 2];
+    s.read_exact(&mut greeting).await.unwrap();
+    assert_eq!(greeting, [5, 0]);
+    let mut req = vec![5, 1, 0, 3, 9];
+    req.extend_from_slice(b"localhost");
+    req.extend_from_slice(&22u16.to_be_bytes());
+    s.write_all(&req).await.unwrap();
+    let mut answer = [0u8; 10];
+    s.read_exact(&mut answer).await.unwrap();
+    assert_eq!(answer[..2], [5, 0]);
+    assert!(
+        read_until(&mut s, "SSH-2.0-")
+            .await
+            .contains("SSH-2.0-OpenSSH")
+    );
+
+    // SOCKS5 to a closed port: refused, not hung.
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", socks_port))
+        .await
+        .unwrap();
+    s.write_all(&[5, 1, 0]).await.unwrap();
+    s.read_exact(&mut greeting).await.unwrap();
+    s.write_all(&[5, 1, 0, 1, 127, 0, 0, 1, 0, 1])
+        .await
+        .unwrap();
+    s.read_exact(&mut answer).await.unwrap();
+    assert_eq!(answer[..2], [5, 5]);
+
+    // Remote forward, from the server's side.
+    manager
+        .input(id, format!("nc 127.0.0.1 {remote_port}\n").into_bytes())
+        .unwrap();
+    assert!(
+        wait_for(&capture, |c| c.output().contains("np-from-here")).await,
+        "remote forward did not reach here: {}",
+        capture.output()
+    );
+    assert!(capture.output().contains("Remote forward localhost:"));
+
+    // Closing the session stops the listeners.
+    manager.close(id).unwrap();
+    assert!(wait_for(&capture, |c| c.states().iter().any(|s| s == "closed")).await);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        tokio::net::TcpStream::connect(("127.0.0.1", local_port))
+            .await
+            .is_err()
+    );
 }

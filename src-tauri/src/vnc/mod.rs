@@ -351,6 +351,7 @@ pub async fn run(
         rdp: None,
         vnc: Some(Box::new(info)),
         jump_hosts: Vec::new(),
+        forwards: Vec::new(),
     });
 
     match active_session(

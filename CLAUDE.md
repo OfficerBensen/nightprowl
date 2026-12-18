@@ -110,6 +110,7 @@ Show the negotiated algorithms in the session tab's info panel.
 
 \- SFTP operations run on a separate SSH channel so transfers never block the terminal.
 - SSH jump hosts (ProxyJump): an SSH/SFTP connection's jump_host_id names another saved SSH connection, which may have its own (repo::jump_chain refuses loops and more than 8 hops; deleting a jump host or making it non-SSH lets its users connect directly; import relinks them by export id). Each hop is a full SSH connection inside a direct-tcpip channel of the one before (ssh/client.rs, session/mod.rs), with its own crypto profile, host-key check (the prompt names the jump host) and auth with its own stored secret. A missing or rejected hop secret is asked for mid-connection (session:{id}:secret, answer_secret) and goes straight back to the backend; the frontend keeps none. Hop errors use kind "jump_host" so the tab never asks for the target's password instead. RDP/VNC do not use jump hosts yet (that comes with port forwarding).
+- SSH port forwards (db port_forwards table, ssh/forward.rs, ssh/socks.rs): saved per SSH/SFTP connection, started once the session is authenticated and stopped with it (dropping `Forwards` aborts the listeners). Local and SOCKS listen here (loopback by default; other addresses warn in the editor) and open direct-tcpip channels; SOCKS is SOCKS5 no-auth CONNECT only. Remote forwards are asked for with tcpip-forward, and ClientHandler accepts forwarded-tcpip channels only for a forward in `RemoteRoutes` (jump hosts' handlers have none). A forward that fails is reported in the Connected status and the terminal; the session goes on. At most 256 connections per forward. Traffic is never logged. Import keeps forwards but turns them off.
 
 \- All Tauri commands return Result<T, AppError> with a serializable error type; no unwrap/expect outside tests.
 
@@ -167,7 +168,7 @@ All of these are planned for 0.3.0. Tick each one off here when it lands.
 
 \- \[x] SSH jump hosts (ProxyJump), with host-key checks on every hop
 
-\- \[ ] SSH port forwarding (local, remote, SOCKS), saved per connection
+\- \[x] SSH port forwarding (local, remote, SOCKS), saved per connection
 
 \- \[ ] Offer "tunnel over SSH" for unencrypted VNC connections (builds on port forwarding)
 

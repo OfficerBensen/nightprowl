@@ -385,6 +385,24 @@ label.check input { width: auto; margin-top: 2px; accent-color: var(--accent); }
 .grid label.check { flex-direction: row; color: var(--text); font-size: 1rem; }
 .check-hint { display: block; margin-top: 2px; }
 
+/* Connection editor: port forwards */
+.forwards { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px 10px; margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.forwards legend { color: var(--muted); font-size: 0.9231rem; padding: 0 4px; }
+.forward-rows { display: flex; flex-direction: column; gap: 6px; }
+.forward-item { display: flex; flex-direction: column; gap: 4px; }
+.forward-row {
+  display: grid; align-items: center; gap: 6px;
+  grid-template-columns: 92px minmax(80px, 1fr) 64px minmax(90px, 1.3fr) 64px 22px 28px;
+}
+.forward-row > input, .forward-row > select { min-width: 0; font-size: 1rem; }
+.forward-row > input[type="checkbox"] { width: auto; justify-self: center; accent-color: var(--accent); }
+.forward-row.off > input:not([type="checkbox"]), .forward-row.off > select, .forward-row.off .forward-socks { opacity: .55; }
+.forward-head { color: var(--muted); font-size: 0.8846rem; }
+.forward-socks { grid-column: span 2; color: var(--muted); font-size: 0.9231rem; }
+.forward-remove { padding: 2px 0; line-height: 1; font-size: 1.1538rem; }
+.forward-foot { display: flex; align-items: baseline; gap: 12px; }
+.forward-foot > button { flex: none; }
+
 /* Appearance */
 .appearance { width: min(600px, calc(100% - 32px)); max-height: calc(100% - 64px); overflow: auto; }
 .appearance-row { border: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }

@@ -52,6 +52,9 @@ pub struct ImportSummary {
     /// Imported connections that had the shared clipboard on; it is turned off on import,
     /// so a file cannot hand the local clipboard to a server the user has not chosen.
     pub clipboard_disabled: usize,
+    /// Imported connections that had port forwards on; they are kept but turned off, so a
+    /// file cannot open listening ports or reach into networks the user has not chosen.
+    pub forwards_disabled: usize,
 }
 
 pub fn export(conn: &SqliteConn) -> AppResult<ExportFile> {
@@ -152,6 +155,7 @@ pub fn import(conn: &SqliteConn, file: ExportFile) -> AppResult<ImportSummary> {
     let mut legacy = 0;
     let mut x11_disabled = 0;
     let mut clipboard_disabled = 0;
+    let mut forwards_disabled = 0;
     // Jump hosts are linked once every connection has its new id.
     let mut conn_ids: HashMap<String, String> = HashMap::new();
     let mut jumps: Vec<(String, String)> = Vec::new();
@@ -165,6 +169,13 @@ pub fn import(conn: &SqliteConn, file: ExportFile) -> AppResult<ImportSummary> {
         }
         if std::mem::take(&mut input.shared_clipboard) {
             clipboard_disabled += 1;
+        }
+        let mut had_forward = false;
+        for f in &mut input.port_forwards {
+            had_forward |= std::mem::take(&mut f.enabled);
+        }
+        if had_forward {
+            forwards_disabled += 1;
         }
         let name = input.name.clone();
         let saved = repo::insert_connection(conn, &new_id(), input, None)
@@ -201,6 +212,7 @@ pub fn import(conn: &SqliteConn, file: ExportFile) -> AppResult<ImportSummary> {
         legacy,
         x11_disabled,
         clipboard_disabled,
+        forwards_disabled,
     })
 }
 
@@ -259,6 +271,7 @@ mod tests {
                 legacy: 0,
                 x11_disabled: 0,
                 clipboard_disabled: 0,
+                forwards_disabled: 0,
             }
         );
 
@@ -336,6 +349,28 @@ mod tests {
                 .iter()
                 .all(|c| !c.x11_forwarding)
         );
+    }
+
+    #[test]
+    fn port_forwards_are_turned_off_on_import() {
+        let json = r#"{"format":"nightprowl-connections","version":1,"exportedAt":0,"folders":[],
+            "connections":[
+              {"name":"f","protocol":"ssh","host":"h","port":22,"authMethod":"agent","portForwards":[
+                {"kind":"local","bindPort":8080,"targetHost":"db","targetPort":5432},
+                {"kind":"dynamic","bindAddress":"0.0.0.0","bindPort":1080,"enabled":false}]},
+              {"name":"off","protocol":"ssh","host":"h","port":22,"authMethod":"agent","portForwards":[
+                {"kind":"remote","bindPort":0,"targetHost":"localhost","targetPort":80,"enabled":false}]}]}"#;
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.lock().unwrap();
+        let s = import(&conn, parse(json).unwrap()).unwrap();
+        assert_eq!((s.connections, s.forwards_disabled), (2, 1));
+        let all = repo::list_connections(&conn).unwrap();
+        let forwards: Vec<_> = all.iter().flat_map(|c| &c.port_forwards).collect();
+        assert_eq!(forwards.len(), 3);
+        assert!(forwards.iter().all(|f| !f.enabled));
+        // A forward with a field nobody knows is refused, like any unknown field.
+        let bad = json.replace(r#""bindPort":8080"#, r#""bindPort":8080,"command":"x""#);
+        assert!(parse(&bad).is_err());
     }
 
     #[test]

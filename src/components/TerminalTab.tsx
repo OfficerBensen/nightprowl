@@ -8,6 +8,7 @@ import {
   ipc,
   listenSession,
   type Connection,
+  type ForwardStatus,
   type HostKeyRequest,
   type JumpHostInfo,
   type NegotiatedAlgorithms,
@@ -59,6 +60,7 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
   /** A jump host on the way needs a secret; answered straight to the backend. */
   const [jumpSecret, setJumpSecret] = useState<SecretRequest | null>(null);
   const [jumpHosts, setJumpHosts] = useState<JumpHostInfo[]>([]);
+  const [forwards, setForwards] = useState<ForwardStatus[]>([]);
   const [showInfo, setShowInfo] = useState(false);
   /** Set while connected; the files panel uses it. */
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -93,6 +95,7 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
     if (s.state === "connected") {
       setAlgorithms(s.algorithms);
       setJumpHosts(s.jumpHosts ?? []);
+      setForwards(s.forwards ?? []);
       const term = termRef.current;
       const id = sessionRef.current?.id;
       if (term && id) {
@@ -323,6 +326,7 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
             {jumpHosts.length > 0 ? `via ${jumpHosts.map((j) => j.name).join(" → ")}` : "Jump host"}
           </span>
         )}
+        {forwards.length > 0 && <ForwardsBadge forwards={forwards} />}
         <span className="muted">
           {status.state === "error"
             ? status.error.message
@@ -374,6 +378,14 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
             heading={jumpHosts.length > 0 ? `${connection.name} (${connection.host}:${connection.port})` : null}
             algorithms={algorithms}
           />
+          {forwards.length > 0 && (
+            <>
+              <dt className="session-info-heading">Port forwards</dt>
+              {forwards.map((f, i) => (
+                <ForwardRow key={i} forward={f} />
+              ))}
+            </>
+          )}
         </dl>
       )}
 
@@ -409,6 +421,52 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
         {showFiles && <FilesPanel sessionId={sessionId} label={connection.name} />}
       </div>
     </div>
+  );
+}
+
+const FORWARD_NAMES: Record<ForwardStatus["kind"], string> = {
+  local: "Local",
+  remote: "Remote",
+  dynamic: "SOCKS",
+};
+
+/** "127.0.0.1:8080 → db:5432 (from the server)", saying which side each end is on. */
+function forwardRoute(f: ForwardStatus): string {
+  switch (f.kind) {
+    case "local":
+      return `${f.listen} → ${f.target} (from the server)`;
+    case "remote":
+      return `${f.listen} on the server → ${f.target} (from here)`;
+    case "dynamic":
+      return `${f.listen} (SOCKS5, out from the server)`;
+  }
+}
+
+/** The tab bar's summary of the session's port forwards. */
+function ForwardsBadge({ forwards }: { forwards: ForwardStatus[] }) {
+  const failed = forwards.filter((f) => f.error).length;
+  const title = forwards
+    .map((f) => `${FORWARD_NAMES[f.kind]} ${forwardRoute(f)}${f.error ? `: off, ${f.error}` : ""}`)
+    .join("\n");
+  return (
+    <span className={failed > 0 ? "badge badge-warn" : "badge"} title={title}>
+      {failed > 0
+        ? `${failed} of ${forwards.length} forward${forwards.length === 1 ? "" : "s"} off`
+        : `${forwards.length} forward${forwards.length === 1 ? "" : "s"}`}
+    </span>
+  );
+}
+
+/** One port forward in the info panel. */
+function ForwardRow({ forward: f }: { forward: ForwardStatus }) {
+  return (
+    <>
+      <dt>{FORWARD_NAMES[f.kind]}</dt>
+      <dd>
+        {forwardRoute(f)}
+        {f.error && <span className="warn-text"> off: {f.error}</span>}
+      </dd>
+    </>
   );
 }
 

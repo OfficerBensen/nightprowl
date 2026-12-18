@@ -58,6 +58,8 @@ export interface Connection {
   desktopScaling: DesktopScaling;
   /** SSH and SFTP only: the saved SSH connection to go through (ProxyJump). */
   jumpHostId: string | null;
+  /** SSH and SFTP only: port forwards opened with the session, in order. */
+  portForwards: PortForward[];
   hasSecret: boolean;
   createdAt: number;
   updatedAt: number;
@@ -79,6 +81,39 @@ export interface ConnectionInput {
   sharedClipboard: boolean;
   desktopScaling: DesktopScaling;
   jumpHostId: string | null;
+  portForwards: PortForward[];
+}
+
+/**
+ * Mirrors `db::models::PortForward`. "local": listen here, connect to the target through the
+ * server. "remote": the server listens (port 0: it picks), connections come back here to the
+ * target. "dynamic": a SOCKS5 proxy here (no target).
+ */
+export type ForwardKind = "local" | "remote" | "dynamic";
+
+export interface PortForward {
+  kind: ForwardKind;
+  /** Empty means loopback (127.0.0.1 here, localhost on the server). */
+  bindAddress: string;
+  bindPort: number;
+  targetHost: string;
+  targetPort: number;
+  enabled: boolean;
+}
+
+/** Same rule as `db::models::is_loopback`: only this machine can connect. */
+export function isLoopback(address: string): boolean {
+  const a = address.trim().replace(/^\[|\]$/g, "").toLowerCase();
+  return a === "" || a === "localhost" || a === "::1" || /^127\.\d+\.\d+\.\d+$/.test(a);
+}
+
+/** Mirrors `ssh::forward::ForwardStatus`: how a forward came up in a session. */
+export interface ForwardStatus {
+  kind: ForwardKind;
+  listen: string;
+  /** "host:port", or "SOCKS". */
+  target: string;
+  error: string | null;
 }
 
 /** "fit": scaled to the window, and the server asked to match its size; "actual": 1:1 with scrollbars. */
@@ -98,6 +133,8 @@ export interface ImportSummary {
   x11Disabled: number;
   /** Connections that had the shared clipboard on; it is turned off on import. */
   clipboardDisabled: number;
+  /** Connections that had port forwards on; they are kept but turned off on import. */
+  forwardsDisabled: number;
 }
 
 export const DEFAULT_PORTS: Record<Protocol, number> = { ssh: 22, sftp: 22, rdp: 3389, vnc: 5900 };
@@ -228,6 +265,8 @@ export type SessionStatus =
       vnc: VncInfo | null;
       /** SSH only, when the connection goes through jump hosts: outermost first. */
       jumpHosts?: JumpHostInfo[];
+      /** SSH only, when the connection has port forwards on. */
+      forwards?: ForwardStatus[];
     }
   | { state: "closed"; exitStatus: number | null }
   | { state: "error"; error: SessionError };

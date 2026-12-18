@@ -15,6 +15,7 @@ import {
 } from "../lib/ipc";
 import { ConfirmButton } from "./ConfirmButton";
 import { folderOptions } from "./folders";
+import { PortForwardsEditor } from "./PortForwardsEditor";
 
 interface Props {
   /** null when creating a new connection. */
@@ -68,10 +69,11 @@ function toInput(c: Connection | null, folderId: string | null): ConnectionInput
       sharedClipboard: false,
       desktopScaling: "fit",
       jumpHostId: null,
+      portForwards: [],
     };
   }
   const { name, protocol, host, port, username, authMethod, keyPath, folderId: f, tags, notes, cryptoProfile } = c;
-  const { x11Forwarding, sharedClipboard, desktopScaling, jumpHostId } = c;
+  const { x11Forwarding, sharedClipboard, desktopScaling, jumpHostId, portForwards } = c;
   return {
     name,
     protocol,
@@ -88,6 +90,7 @@ function toInput(c: Connection | null, folderId: string | null): ConnectionInput
     sharedClipboard,
     desktopScaling,
     jumpHostId,
+    portForwards,
   };
 }
 
@@ -128,6 +131,7 @@ function isDirty(
     "sharedClipboard", "desktopScaling", "jumpHostId",
   ];
   if (fields.some((k) => form[k] !== base[k])) return true;
+  if (isSsh(form.protocol) && JSON.stringify(form.portForwards) !== JSON.stringify(base.portForwards)) return true;
   if (form.authMethod === "key" && (form.keyPath ?? "") !== (base.keyPath ?? "")) return true;
   if (parseTags(tagText).join("\u0000") !== base.tags.join("\u0000")) return true;
   return secret !== "" || (saved.hasSecret && secretMode === "clear");
@@ -423,6 +427,10 @@ export function ConnectionEditor(props: Props) {
               settings and its host key is checked like any other; the host and port above are reached from it.
             </span>
           </label>
+        )}
+
+        {isSsh(form.protocol) && (
+          <PortForwardsEditor forwards={form.portForwards} onChange={(f) => set("portForwards", f)} />
         )}
 
         {form.protocol === "vnc" && (

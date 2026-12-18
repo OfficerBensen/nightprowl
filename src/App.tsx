@@ -162,8 +162,12 @@ export default function App() {
         summary.clipboardDisabled > 0
           ? ` Clipboard sharing was turned off for ${summary.clipboardDisabled}; turn it back on per connection if you trust the server.`
           : "";
+      const forwards =
+        summary.forwardsDisabled > 0
+          ? ` Port forwards were kept but turned off for ${summary.forwardsDisabled}; check them and turn them back on per connection.`
+          : "";
       setStatus({
-        text: `Imported ${summary.connections} connection(s) and ${summary.folders} folder(s). Passwords are not included in exports; add them per connection.${legacy}${x11}${clipboard}`,
+        text: `Imported ${summary.connections} connection(s) and ${summary.folders} folder(s). Passwords are not included in exports; add them per connection.${legacy}${x11}${clipboard}${forwards}`,
         error: false,
       });
     } catch (e) {

@@ -13,6 +13,8 @@ pub const MAX_TAG_LEN: usize = 64;
 pub const MAX_TAGS: usize = 32;
 /// Most jump hosts in front of one connection.
 pub const MAX_JUMP_HOSTS: usize = 8;
+/// Most port forwards saved on one connection.
+pub const MAX_PORT_FORWARDS: usize = 32;
 
 macro_rules! string_enum {
     ($(#[$meta:meta])* $name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
@@ -66,6 +68,135 @@ string_enum!(
     /// the server asked to match its size, or 1:1 with scrollbars. Ignored for SSH and SFTP.
     DesktopScaling { Fit => "fit", Actual => "actual" }
 );
+
+string_enum!(
+    /// Which way an SSH port forward goes: `Local` listens here and connects out through
+    /// the server, `Remote` has the server listen and connects back out from here,
+    /// `Dynamic` is a SOCKS5 proxy here whose connections go out through the server.
+    ForwardKind { Local => "local", Remote => "remote", Dynamic => "dynamic" }
+);
+
+/// One saved SSH port forward. For `Remote`, `bind_port` 0 lets the server choose.
+/// `Dynamic` has no target (each SOCKS client names its own).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PortForward {
+    pub kind: ForwardKind,
+    /// Empty means loopback: 127.0.0.1 here, or "localhost" on the server.
+    #[serde(default)]
+    pub bind_address: String,
+    pub bind_port: u16,
+    #[serde(default)]
+    pub target_host: String,
+    #[serde(default)]
+    pub target_port: u16,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+/// Whether a bind address only accepts connections from the same machine.
+pub fn is_loopback(address: &str) -> bool {
+    let a = address.trim().trim_start_matches('[').trim_end_matches(']');
+    a.eq_ignore_ascii_case("localhost")
+        || a.parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Checks a host name or address typed for a forward.
+fn check_forward_host(host: &str, what: &str) -> AppResult<()> {
+    if host.len() > MAX_HOST_LEN || host.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(invalid(format!("{what} is invalid")));
+    }
+    Ok(())
+}
+
+impl PortForward {
+    /// Fills in the default bind address, drops what the kind does not use and rejects
+    /// invalid values.
+    pub fn normalize(mut self) -> AppResult<Self> {
+        self.bind_address = self.bind_address.trim().to_owned();
+        if self.bind_address.is_empty() {
+            self.bind_address = match self.kind {
+                ForwardKind::Remote => "localhost".to_owned(),
+                ForwardKind::Local | ForwardKind::Dynamic => "127.0.0.1".to_owned(),
+            };
+        }
+        check_forward_host(&self.bind_address, "forward listen address")?;
+        if self.bind_port == 0 && self.kind != ForwardKind::Remote {
+            return Err(invalid("forward listen port must be between 1 and 65535"));
+        }
+        self.target_host = self.target_host.trim().to_owned();
+        if self.kind == ForwardKind::Dynamic {
+            self.target_host.clear();
+            self.target_port = 0;
+        } else {
+            if self.target_host.is_empty() {
+                return Err(invalid("forward destination host is required"));
+            }
+            check_forward_host(&self.target_host, "forward destination host")?;
+            if self.target_port == 0 {
+                return Err(invalid(
+                    "forward destination port must be between 1 and 65535",
+                ));
+            }
+        }
+        Ok(self)
+    }
+
+    /// Where it listens, for messages: "127.0.0.1:8080".
+    pub fn listen_label(&self) -> String {
+        host_port(&self.bind_address, self.bind_port)
+    }
+
+    /// Where it connects, for messages ("SOCKS" for a dynamic forward).
+    pub fn target_label(&self) -> String {
+        match self.kind {
+            ForwardKind::Dynamic => "SOCKS".to_owned(),
+            _ => host_port(&self.target_host, self.target_port),
+        }
+    }
+}
+
+/// "host:port", with IPv6 addresses in brackets.
+pub fn host_port(host: &str, port: u16) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+/// Normalizes a connection's forwards and refuses two that listen on the same place.
+fn normalize_forwards(forwards: Vec<PortForward>) -> AppResult<Vec<PortForward>> {
+    if forwards.len() > MAX_PORT_FORWARDS {
+        return Err(invalid(format!(
+            "at most {MAX_PORT_FORWARDS} port forwards are allowed"
+        )));
+    }
+    let mut out: Vec<PortForward> = Vec::with_capacity(forwards.len());
+    for f in forwards {
+        let f = f.normalize()?;
+        let remote = f.kind == ForwardKind::Remote;
+        let clash = out.iter().any(|o| {
+            (o.kind == ForwardKind::Remote) == remote
+                && o.bind_port == f.bind_port
+                && f.bind_port != 0
+                && o.bind_address.eq_ignore_ascii_case(&f.bind_address)
+        });
+        if clash {
+            return Err(invalid(format!(
+                "two port forwards listen on {}",
+                f.listen_label()
+            )));
+        }
+        out.push(f);
+    }
+    Ok(out)
+}
 
 impl AuthMethod {
     /// Whether this method may have a secret (password or key passphrase) in the keyring.
@@ -129,6 +260,8 @@ pub struct Connection {
     pub desktop_scaling: DesktopScaling,
     /// SSH and SFTP only: the saved SSH connection to go through (ProxyJump).
     pub jump_host_id: Option<String>,
+    /// SSH and SFTP only: port forwards opened with the session.
+    pub port_forwards: Vec<PortForward>,
     pub has_secret: bool,
     pub created_at: i64,
     pub updated_at: i64,
@@ -163,6 +296,8 @@ pub struct ConnectionInput {
     pub desktop_scaling: DesktopScaling,
     #[serde(default)]
     pub jump_host_id: Option<String>,
+    #[serde(default)]
+    pub port_forwards: Vec<PortForward>,
     /// Only in export files: the connection's id there, which other connections'
     /// `jump_host_id` refers to. Ignored when saving.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -195,6 +330,7 @@ impl From<&Connection> for ConnectionInput {
             shared_clipboard: c.shared_clipboard,
             desktop_scaling: c.desktop_scaling,
             jump_host_id: c.jump_host_id.clone(),
+            port_forwards: c.port_forwards.clone(),
             id: None,
         }
     }
@@ -334,6 +470,12 @@ impl ConnectionInput {
             .jump_host_id
             .map(|j| j.trim().to_owned())
             .filter(|j| !j.is_empty() && matches!(self.protocol, Protocol::Ssh | Protocol::Sftp));
+        // Port forwards ride on the SSH connection.
+        self.port_forwards = if matches!(self.protocol, Protocol::Ssh | Protocol::Sftp) {
+            normalize_forwards(std::mem::take(&mut self.port_forwards))?
+        } else {
+            Vec::new()
+        };
         self.id = None;
 
         Ok(self)
@@ -361,7 +503,81 @@ pub(crate) mod tests {
             shared_clipboard: false,
             desktop_scaling: DesktopScaling::Fit,
             jump_host_id: None,
+            port_forwards: Vec::new(),
             id: None,
+        }
+    }
+
+    pub(crate) fn forward(kind: ForwardKind, bind: &str, port: u16, target: &str) -> PortForward {
+        let (host, tport) = target.rsplit_once(':').unwrap_or((target, "0"));
+        PortForward {
+            kind,
+            bind_address: bind.into(),
+            bind_port: port,
+            target_host: host.into(),
+            target_port: tport.parse().unwrap(),
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn port_forwards_are_checked() {
+        use ForwardKind::*;
+        let mut input = ssh_input();
+        input.port_forwards = vec![
+            forward(Local, " ", 8080, " db.internal :5432"),
+            forward(Remote, "", 0, "localhost:3000"),
+            forward(Dynamic, "0.0.0.0", 1080, "ignored:9"),
+        ];
+        let f = input.clone().normalize().unwrap().port_forwards;
+        assert_eq!(f[0].bind_address, "127.0.0.1");
+        assert_eq!(f[0].target_host, "db.internal");
+        assert_eq!(f[1].bind_address, "localhost");
+        assert_eq!((f[2].target_host.as_str(), f[2].target_port), ("", 0));
+        assert_eq!(f[0].listen_label(), "127.0.0.1:8080");
+        assert_eq!(host_port("::1", 22), "[::1]:22");
+
+        let bad = [
+            forward(Local, "", 0, "h:1"),
+            forward(Local, "", 80, ":1"),
+            forward(Remote, "", 80, "h:0"),
+            forward(Local, "a b", 80, "h:1"),
+        ];
+        for f in bad {
+            let mut i = ssh_input();
+            i.port_forwards = vec![f.clone()];
+            assert!(i.normalize().is_err(), "{f:?}");
+        }
+        // Two listeners on one place clash; the same port on the server side does not.
+        let mut i = ssh_input();
+        i.port_forwards = vec![
+            forward(Local, "", 8080, "a:1"),
+            forward(Dynamic, "127.0.0.1", 8080, ""),
+        ];
+        assert!(i.normalize().is_err());
+        let mut i = ssh_input();
+        i.port_forwards = vec![
+            forward(Local, "", 8080, "a:1"),
+            forward(Remote, "", 8080, "b:2"),
+            forward(Remote, "", 0, "c:3"),
+            forward(Remote, "", 0, "d:4"),
+        ];
+        assert_eq!(i.normalize().unwrap().port_forwards.len(), 4);
+
+        // Only SSH and SFTP keep them.
+        let mut i = input;
+        i.protocol = Protocol::Rdp;
+        i.port = 3389;
+        assert!(i.normalize().unwrap().port_forwards.is_empty());
+    }
+
+    #[test]
+    fn loopback_addresses() {
+        for a in ["127.0.0.1", "localhost", "::1", "[::1]", "127.1.2.3"] {
+            assert!(is_loopback(a), "{a}");
+        }
+        for a in ["0.0.0.0", "*", "", "192.168.1.5", "::"] {
+            assert!(!is_loopback(a), "{a}");
         }
     }
 

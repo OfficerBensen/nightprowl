@@ -18,6 +18,7 @@ use serde::Serialize;
 use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
+use super::forward::RemoteRoutes;
 use super::profile;
 use super::x11::X11Forward;
 use crate::db::Db;
@@ -271,6 +272,8 @@ pub struct ClientHandler {
     algorithms: Arc<Mutex<Option<NegotiatedAlgorithms>>>,
     /// Set when the connection forwards X11; X11 channels are refused otherwise.
     x11: Option<Arc<X11Forward>>,
+    /// The remote port forwards asked for; other `forwarded-tcpip` channels are refused.
+    remote: Arc<RemoteRoutes>,
 }
 
 impl client::Handler for ClientHandler {
@@ -321,6 +324,22 @@ impl client::Handler for ClientHandler {
         }
         Ok(())
     }
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        self.remote
+            .accept(channel, connected_address, connected_port, reply)
+            .await;
+        Ok(())
+    }
 }
 
 pub struct Connected {
@@ -341,11 +360,13 @@ pub struct Via<'a> {
 
 /// Opens TCP (or a `direct-tcpip` channel through `via`), runs the key exchange (with
 /// host-key verification) and returns the unauthenticated handle. `x11` is set when the
-/// session will request X11 forwarding.
+/// session will request X11 forwarding; `remote` routes the remote port forwards it will
+/// ask for (empty for a jump host).
 pub async fn connect(
     conn: &Connection,
     gate: Arc<HostKeyGate>,
     x11: Option<Arc<X11Forward>>,
+    remote: Arc<RemoteRoutes>,
     via: Option<Via<'_>>,
 ) -> Result<Connected, SessionError> {
     let known_types =
@@ -370,6 +391,7 @@ pub async fn connect(
         profile: conn.crypto_profile,
         algorithms: algorithms.clone(),
         x11,
+        remote,
     };
     let handshake = match via {
         None => {

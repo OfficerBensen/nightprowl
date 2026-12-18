@@ -7,7 +7,7 @@ use rusqlite::{Connection as SqliteConn, OptionalExtension, Row, params};
 
 use super::models::{
     AuthMethod, Connection, ConnectionInput, CryptoProfile, DesktopScaling, Folder, FolderInput,
-    MAX_JUMP_HOSTS, Protocol, normalize_name,
+    ForwardKind, MAX_JUMP_HOSTS, PortForward, Protocol, normalize_name,
 };
 use super::{new_id, now};
 use crate::error::{AppError, AppResult};
@@ -139,6 +139,7 @@ fn connection_from_row(row: &Row<'_>) -> rusqlite::Result<(Connection, Option<St
             shared_clipboard: row.get("shared_clipboard")?,
             desktop_scaling: DesktopScaling::parse(&scaling).map_err(to_sql_err)?,
             jump_host_id: row.get("jump_host_id")?,
+            port_forwards: Vec::new(),
             has_secret: secret_ref.is_some(),
             created_at: row.get("created_at")?,
             updated_at: row.get("updated_at")?,
@@ -159,8 +160,68 @@ fn tags_by_connection(conn: &SqliteConn) -> AppResult<HashMap<String, Vec<String
     Ok(map)
 }
 
+const FORWARD_COLUMNS: &str =
+    "connection_id, kind, bind_address, bind_port, target_host, target_port, enabled";
+
+fn forward_from_row(row: &Row<'_>) -> rusqlite::Result<(String, PortForward)> {
+    let kind: String = row.get("kind")?;
+    let kind = ForwardKind::parse(&kind).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    Ok((
+        row.get("connection_id")?,
+        PortForward {
+            kind,
+            bind_address: row.get("bind_address")?,
+            bind_port: row.get("bind_port")?,
+            target_host: row.get("target_host")?,
+            target_port: row.get("target_port")?,
+            enabled: row.get("enabled")?,
+        },
+    ))
+}
+
+/// Port forwards, in their saved order, of one connection or (`None`) of all of them.
+fn forwards_by_connection(
+    conn: &SqliteConn,
+    id: Option<&str>,
+) -> AppResult<HashMap<String, Vec<PortForward>>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {FORWARD_COLUMNS} FROM port_forwards \
+         WHERE ?1 IS NULL OR connection_id = ?1 ORDER BY connection_id, position"
+    ))?;
+    let mut map: HashMap<String, Vec<PortForward>> = HashMap::new();
+    for row in stmt.query_map([id], forward_from_row)? {
+        let (id, f) = row?;
+        map.entry(id).or_default().push(f);
+    }
+    Ok(map)
+}
+
+fn write_forwards(conn: &SqliteConn, id: &str, forwards: &[PortForward]) -> AppResult<()> {
+    conn.execute("DELETE FROM port_forwards WHERE connection_id = ?1", [id])?;
+    let mut stmt = conn.prepare(&format!(
+        "INSERT INTO port_forwards (position, {FORWARD_COLUMNS}) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+    ))?;
+    for (position, f) in forwards.iter().enumerate() {
+        stmt.execute(params![
+            i64::try_from(position).unwrap_or(i64::MAX),
+            id,
+            f.kind.as_str(),
+            f.bind_address,
+            f.bind_port,
+            f.target_host,
+            f.target_port,
+            f.enabled,
+        ])?;
+    }
+    Ok(())
+}
+
 pub fn list_connections(conn: &SqliteConn) -> AppResult<Vec<Connection>> {
     let mut tags = tags_by_connection(conn)?;
+    let mut forwards = forwards_by_connection(conn, None)?;
     let mut stmt = conn.prepare(&format!(
         "SELECT {CONNECTION_COLUMNS} FROM connections ORDER BY name COLLATE NOCASE"
     ))?;
@@ -169,6 +230,7 @@ pub fn list_connections(conn: &SqliteConn) -> AppResult<Vec<Connection>> {
     for row in rows {
         let (mut c, _) = row?;
         c.tags = tags.remove(&c.id).unwrap_or_default();
+        c.port_forwards = forwards.remove(&c.id).unwrap_or_default();
         out.push(c);
     }
     Ok(out)
@@ -193,6 +255,9 @@ pub fn get_connection_with_ref(
     c.tags = stmt
         .query_map([id], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
+    c.port_forwards = forwards_by_connection(conn, Some(id))?
+        .remove(id)
+        .unwrap_or_default();
     Ok((c, secret_ref))
 }
 
@@ -267,6 +332,7 @@ fn check_jump_host(conn: &SqliteConn, id: &str, input: &ConnectionInput) -> AppR
         shared_clipboard: false,
         desktop_scaling: input.desktop_scaling,
         jump_host_id: input.jump_host_id.clone(),
+        port_forwards: Vec::new(),
         has_secret: false,
         created_at: 0,
         updated_at: 0,
@@ -335,6 +401,7 @@ pub fn insert_connection(
         ],
     )?;
     write_tags(conn, id, &input.tags)?;
+    write_forwards(conn, id, &input.port_forwards)?;
     get_connection(conn, id)
 }
 
@@ -383,6 +450,7 @@ pub fn update_connection(
         )?;
     }
     write_tags(conn, id, &input.tags)?;
+    write_forwards(conn, id, &input.port_forwards)?;
     get_connection(conn, id)
 }
 
@@ -497,6 +565,46 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM connection_tags", [], |r| r.get(0))
             .unwrap();
         assert_eq!(tag_rows, 0);
+    }
+
+    #[test]
+    fn port_forwards_round_trip_in_order() {
+        use crate::db::models::tests::forward;
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.lock().unwrap();
+        let mut input = ssh_input();
+        input.port_forwards = vec![
+            forward(ForwardKind::Remote, "", 0, "localhost:3000"),
+            forward(ForwardKind::Local, "", 8080, "db:5432"),
+            forward(ForwardKind::Dynamic, "", 1080, ""),
+        ];
+        input.port_forwards[1].enabled = false;
+        let id = new_id();
+        let c = insert_connection(&conn, &id, input.clone(), None).unwrap();
+        let kinds: Vec<_> = c.port_forwards.iter().map(|f| f.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                ForwardKind::Remote,
+                ForwardKind::Local,
+                ForwardKind::Dynamic
+            ]
+        );
+        assert!(!c.port_forwards[1].enabled);
+        assert_eq!(
+            list_connections(&conn).unwrap()[0].port_forwards,
+            c.port_forwards
+        );
+
+        input.port_forwards.truncate(1);
+        let u = update_connection(&conn, &id, input, None).unwrap();
+        assert_eq!(u.port_forwards.len(), 1);
+
+        delete_connection(&conn, &id).unwrap();
+        let rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM port_forwards", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0);
     }
 
     #[test]
