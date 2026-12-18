@@ -26,7 +26,8 @@ Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript fron
 - Host key verification with a known-hosts store and clear first-connect and key-changed prompts
 - Negotiated algorithms shown in the session tab's info panel
 - Optional X11 forwarding per connection (off by default)
-- **Broadcast** (**Ctrl+Shift+B**) types into every terminal that has it on, in any tab; a banner and a colored frame show which ones
+- Split a terminal tab into panes, each its own session of the same connection: **Split right** (**Alt+Shift+Plus**) or **Split down** (**Alt+Shift+Minus**); drag a divider to resize it, double-click it to share evenly
+- **Broadcast** (**Ctrl+Shift+B**) types into every terminal that has it on, in any tab or pane; a banner and a colored frame show which ones
 - Saved command snippets (**Snippets** in the app bar): **Ctrl+Shift+S** in a terminal types one, **Ctrl+Enter** runs it
 
 **SFTP**

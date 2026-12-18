@@ -18,6 +18,7 @@ import {
 } from "../lib/ipc";
 import { fontSizeKey, getAppearance, stepFontSize, terminalTheme, useAppearance } from "../lib/appearance";
 import { broadcastInput, isBroadcasting, registerTerminal, setBroadcasting, stopBroadcasting, useBroadcast } from "../lib/broadcast";
+import type { SplitDirection } from "../lib/layout";
 import { useAutoReconnect } from "../lib/reconnect";
 import { FilesPanel } from "./FilesPanel";
 import { ReconnectBar } from "./ReconnectBar";
@@ -26,13 +27,20 @@ import { SnippetPicker } from "./SnippetPicker";
 import { SnippetsDialog } from "./SnippetsDialog";
 
 interface Props {
-  /** This terminal's id in the app, shared with the broadcast group. */
+  /** This terminal's id in the app (its pane), shared with the broadcast group. */
   tabId: string;
   connection: Connection;
+  /** Its tab is the one shown. */
   active: boolean;
+  /** Shown and the pane last used in its tab: it gets the keyboard. */
+  focused: boolean;
+  /** Its tab has other panes: show a close button for this one. */
+  inSplit: boolean;
   onState: (state: SessionState) => void;
-  /** Closes this tab (Enter after the session has ended). */
+  /** Closes this pane, and its tab with it if it is the only one (Enter after the session has ended). */
   onClose: () => void;
+  /** Opens another session of the same connection beside it ("row") or below it ("column"). */
+  onSplit: (direction: SplitDirection) => void;
 }
 
 const STATE_TEXT: Record<SessionState, string> = {
@@ -46,7 +54,7 @@ const STATE_TEXT: Record<SessionState, string> = {
 
 /** One SSH terminal, with an optional SFTP files panel beside it. Keeps its xterm instance while hidden so the
  * scrollback survives tab switches. */
-export function TerminalTab({ tabId, connection, active, onState, onClose }: Props) {
+export function TerminalTab({ tabId, connection, active, focused, inSplit, onState, onClose, onSplit }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -59,6 +67,7 @@ export function TerminalTab({ tabId, connection, active, onState, onClose }: Pro
   const connRef = useRef(connection);
   const onStateRef = useRef(onState);
   const onCloseRef = useRef(onClose);
+  const onSplitRef = useRef(onSplit);
   const tabIdRef = useRef(tabId);
   /** Sends typed input the way the user meant it: to this session, or to the broadcast group. */
   const typeRef = useRef<(data: string) => void>(() => undefined);
@@ -92,6 +101,7 @@ export function TerminalTab({ tabId, connection, active, onState, onClose }: Pro
     connRef.current = connection;
     onStateRef.current = onState;
     onCloseRef.current = onClose;
+    onSplitRef.current = onSplit;
     tabIdRef.current = tabId;
   });
 
@@ -232,6 +242,12 @@ export function TerminalTab({ tabId, connection, active, onState, onClose }: Pro
         stepFontSize("terminal", step);
         return false;
       }
+      // Alt+Shift+Plus / Alt+Shift+Minus: split this pane beside / below.
+      if (ev.altKey && ev.shiftKey && !ev.ctrlKey && (ev.code === "Equal" || ev.code === "Minus")) {
+        ev.preventDefault();
+        onSplitRef.current(ev.code === "Equal" ? "row" : "column");
+        return false;
+      }
       if (!ev.ctrlKey || !ev.shiftKey) return true;
       if (ev.code === "KeyS") {
         ev.preventDefault();
@@ -331,15 +347,15 @@ export function TerminalTab({ tabId, connection, active, onState, onClose }: Pro
     }
   }, [appearance]);
 
-  // Refit and focus when the tab is shown.
+  // Refit when the tab is shown, and take the keyboard when this pane is the one in use.
   useEffect(() => {
     if (!active) return;
     const raf = requestAnimationFrame(() => {
       fitRef.current?.fit();
-      termRef.current?.focus();
+      if (focused) termRef.current?.focus();
     });
     return () => cancelAnimationFrame(raf);
-  }, [active]);
+  }, [active, focused]);
 
   /** Types a snippet as one paste (so a shell with bracketed paste runs nothing early), then Enter if asked. Goes
    * wherever typing goes, so a broadcasting terminal sends it to the whole group. */
@@ -375,7 +391,7 @@ export function TerminalTab({ tabId, connection, active, onState, onClose }: Pro
   const ended = status.state === "closed" || status.state === "error";
 
   return (
-    <div className="session" hidden={!active}>
+    <div className={`session ${inSplit && focused ? "session-focused" : ""}`} hidden={!active}>
       <div className="session-bar">
         <span className={`dot dot-${status.state}`} aria-hidden="true" />
         <span className="session-target">
@@ -429,6 +445,14 @@ export function TerminalTab({ tabId, connection, active, onState, onClose }: Pro
         >
           Broadcast
         </button>
+        <span className="split-group">
+          <button type="button" className="icon-btn" onClick={() => onSplit("row")} aria-label="Split right" title="Split right: another session of this connection beside this one (Alt+Shift+Plus)">
+            <SplitIcon direction="row" />
+          </button>
+          <button type="button" className="icon-btn" onClick={() => onSplit("column")} aria-label="Split down" title="Split down: another session of this connection below this one (Alt+Shift+Minus)">
+            <SplitIcon direction="column" />
+          </button>
+        </span>
         <button type="button" onClick={() => setShowFiles((v) => !v)} aria-pressed={showFiles}>
           Files
         </button>
@@ -442,6 +466,11 @@ export function TerminalTab({ tabId, connection, active, onState, onClose }: Pro
         ) : (
           <button type="button" onClick={disconnect}>
             {busy ? "Cancel" : "Disconnect"}
+          </button>
+        )}
+        {inSplit && (
+          <button type="button" className="icon-btn pane-close" onClick={onClose} aria-label={`Close this pane (${connection.name})`} title="Close this pane">
+            ×
           </button>
         )}
       </div>
@@ -552,6 +581,19 @@ export function TerminalTab({ tabId, connection, active, onState, onClose }: Pro
         {showFiles && <FilesPanel sessionId={sessionId} label={connection.name} />}
       </div>
     </div>
+  );
+}
+
+function SplitIcon({ direction }: { direction: SplitDirection }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+      {direction === "row" ? (
+        <path d="M8 2.5v11" stroke="currentColor" strokeWidth="1.2" />
+      ) : (
+        <path d="M1.5 8h13" stroke="currentColor" strokeWidth="1.2" />
+      )}
+    </svg>
   );
 }
 

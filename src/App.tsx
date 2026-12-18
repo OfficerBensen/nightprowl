@@ -15,12 +15,25 @@ import { SnippetsDialog } from "./components/SnippetsDialog";
 import { fontSizeKey, stepFontSize } from "./lib/appearance";
 import { useBroadcast } from "./lib/broadcast";
 import { errorMessage, ipc, type AppInfo, type Connection, type Folder, type SessionState } from "./lib/ipc";
+import {
+  MAX_PANES,
+  arrange,
+  boxStyle,
+  panes,
+  removePane,
+  setRatio,
+  splitPane,
+  type Divider,
+  type Layout,
+  type SplitDirection,
+} from "./lib/layout";
 
 type Pane =
   | { kind: "empty" }
   | { kind: "connection"; id: string | null; folderId: string | null }
   | { kind: "folder"; id: string | null; parentId: string | null };
 
+/** One session: a pane of a tab. */
 interface SessionTab {
   tabId: string;
   /** Snapshot taken when the tab opened; refreshed from the saved list while it exists. */
@@ -28,6 +41,18 @@ interface SessionTab {
   state: SessionState;
   /** A running session that came back from a pop-out window: the tab takes it over. */
   attach?: string;
+}
+
+/** A tab in the tab bar: one or more session panes. */
+interface Page {
+  id: string;
+  layout: Layout;
+  /** The pane last used: it gets the keyboard when the tab is shown. */
+  focus: string;
+}
+
+function onePane(tabId: string): Page {
+  return { id: crypto.randomUUID(), layout: { kind: "pane", id: tabId }, focus: tabId };
 }
 
 function reorder<T>(list: T[], from: number, to: number): T[] {
@@ -49,10 +74,13 @@ export default function App() {
   // Bumped to remount an editor when the same item is reopened.
   const [paneKey, setPaneKey] = useState(0);
   const [status, setStatus] = useState<{ text: string; error: boolean } | null>(null);
+  /** Every session, in the order they opened; each belongs to exactly one page. */
   const [tabs, setTabs] = useState<SessionTab[]>([]);
+  const [pages, setPages] = useState<Page[]>([]);
   /** null shows the connections pane. */
-  const [activeTab, setActiveTab] = useState<string | null>(null);
-  const [dragTab, setDragTab] = useState<string | null>(null);
+  const [activePage, setActivePage] = useState<string | null>(null);
+  const [dragPage, setDragPage] = useState<string | null>(null);
+  const pagesRef = useRef<HTMLDivElement>(null);
   const broadcast = useBroadcast();
 
   const refresh = useCallback(async () => {
@@ -86,8 +114,10 @@ export default function App() {
       if (!c) return;
       const tabId = crypto.randomUUID();
       const connection = c;
+      const page = onePane(tabId);
       setTabs((t) => [...t, { tabId, connection, state: "connecting", attach: sessionId }]);
-      setActiveTab(tabId);
+      setPages((p) => [...p, page]);
+      setActivePage(page.id);
     }).then((u) => {
       if (gone) u();
       else unlisten = u;
@@ -113,7 +143,7 @@ export default function App() {
 
   const open = (p: Pane) => {
     setStatus(null);
-    setActiveTab(null);
+    setActivePage(null);
     setPane(p);
     setPaneKey((k) => k + 1);
   };
@@ -133,15 +163,79 @@ export default function App() {
 
   function connect(c: Connection) {
     const tabId = crypto.randomUUID();
+    const page = onePane(tabId);
     setTabs((t) => [...t, { tabId, connection: c, state: "connecting" }]);
-    setActiveTab(tabId);
+    setPages((p) => [...p, page]);
+    setActivePage(page.id);
   }
 
-  function closeTab(tabId: string) {
-    const index = tabs.findIndex((t) => t.tabId === tabId);
-    const next = tabs.filter((t) => t.tabId !== tabId);
-    setTabs(next);
-    if (activeTab === tabId) setActiveTab(next[Math.min(index, next.length - 1)]?.tabId ?? null);
+  /** Closes a whole tab and every session in it. */
+  function closePage(pageId: string) {
+    const page = pages.find((p) => p.id === pageId);
+    if (!page) return;
+    const gone = new Set(panes(page.layout));
+    const index = pages.indexOf(page);
+    const next = pages.filter((p) => p.id !== pageId);
+    setTabs((t) => t.filter((x) => !gone.has(x.tabId)));
+    setPages(next);
+    if (activePage === pageId) setActivePage(next[Math.min(index, next.length - 1)]?.id ?? null);
+  }
+
+  /** Closes one pane; the tab goes with its last pane. */
+  function closePane(tabId: string) {
+    const page = pages.find((p) => panes(p.layout).includes(tabId));
+    if (!page) return;
+    const layout = removePane(page.layout, tabId);
+    if (!layout) {
+      closePage(page.id);
+      return;
+    }
+    setTabs((t) => t.filter((x) => x.tabId !== tabId));
+    setPages((list) =>
+      list.map((p) => (p.id === page.id ? { ...p, layout, focus: p.focus === tabId ? (panes(layout)[0] ?? "") : p.focus } : p)),
+    );
+  }
+
+  /** Opens another session of the same connection beside or below a pane. */
+  function split(tabId: string, direction: SplitDirection) {
+    const page = pages.find((p) => panes(p.layout).includes(tabId));
+    const source = tabs.find((t) => t.tabId === tabId);
+    if (!page || !source) return;
+    if (panes(page.layout).length >= MAX_PANES) {
+      setStatus({ text: `A tab holds at most ${MAX_PANES} panes.`, error: true });
+      return;
+    }
+    const added = crypto.randomUUID();
+    const connection = connections.find((c) => c.id === source.connection.id) ?? source.connection;
+    setTabs((t) => [...t, { tabId: added, connection, state: "connecting" }]);
+    setPages((list) =>
+      list.map((p) => (p.id === page.id ? { ...p, layout: splitPane(p.layout, tabId, added, direction), focus: added } : p)),
+    );
+  }
+
+  const focusPane = useCallback((pageId: string, tabId: string) => {
+    setPages((list) => list.map((p) => (p.id === pageId && p.focus !== tabId ? { ...p, focus: tabId } : p)));
+  }, []);
+
+  /** Drags a divider; double-click puts it back in the middle. */
+  function dragDivider(e: React.MouseEvent, pageId: string, d: Divider) {
+    const area = pagesRef.current?.getBoundingClientRect();
+    if (!area || e.button !== 0) return;
+    e.preventDefault();
+    const row = d.direction === "row";
+    const move = (ev: MouseEvent) => {
+      const at = row ? (ev.clientX - area.left) / area.width : (ev.clientY - area.top) / area.height;
+      const ratio = (at - (row ? d.box.x : d.box.y)) / (row ? d.box.w : d.box.h);
+      setPages((list) => list.map((p) => (p.id === pageId ? { ...p, layout: setRatio(p.layout, d.path, ratio) } : p)));
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      document.body.classList.remove(row ? "resizing-row" : "resizing-column");
+    };
+    document.body.classList.add(row ? "resizing-row" : "resizing-column");
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
   }
 
   const setTabState = useCallback((tabId: string, state: SessionState) => {
@@ -228,56 +322,67 @@ export default function App() {
       {about && <AboutDialog info={about} onClose={() => setAbout(null)} />}
       <main className="workspace">
         <div className="tabbar" role="tablist" aria-label="Sessions">
-          {tabs.length > 0 && (
+          {pages.length > 0 && (
             <button
               type="button"
               role="tab"
-              className={`tab tab-home ${activeTab === null ? "active" : ""}`}
-              aria-selected={activeTab === null}
-              onClick={() => setActiveTab(null)}
+              className={`tab tab-home ${activePage === null ? "active" : ""}`}
+              aria-selected={activePage === null}
+              onClick={() => setActivePage(null)}
             >
               Connections
             </button>
           )}
-          {tabs.map((t, index) => {
-            const live = connections.find((c) => c.id === t.connection.id) ?? t.connection;
+          {pages.map((page, index) => {
+            const members = panes(page.layout)
+              .map((id) => tabs.find((t) => t.tabId === id))
+              .filter((t): t is SessionTab => t !== undefined);
+            const live = (t: SessionTab) => connections.find((c) => c.id === t.connection.id) ?? t.connection;
+            const focused = members.find((t) => t.tabId === page.focus) ?? members[0];
+            const label = members.map((t) => live(t).name).join(" | ");
+            const target = (t: SessionTab) => {
+              const c = live(t);
+              return `${c.username ? `${c.username}@` : ""}${c.host}:${c.port}`;
+            };
+            const broadcasting = members.some((t) => broadcast.has(t.tabId));
             return (
               <div
-                key={t.tabId}
-                className={`tab ${activeTab === t.tabId ? "active" : ""} ${dragTab === t.tabId ? "dragging" : ""}`}
+                key={page.id}
+                className={`tab ${activePage === page.id ? "active" : ""} ${dragPage === page.id ? "dragging" : ""}`}
                 draggable
                 onDragStart={(e) => {
-                  setDragTab(t.tabId);
+                  setDragPage(page.id);
                   e.dataTransfer.effectAllowed = "move";
                 }}
                 onDragOver={(e) => {
-                  if (!dragTab || dragTab === t.tabId) return;
+                  if (!dragPage || dragPage === page.id) return;
                   e.preventDefault();
-                  const from = tabs.findIndex((x) => x.tabId === dragTab);
-                  if (from >= 0) setTabs((list) => reorder(list, from, index));
+                  const from = pages.findIndex((x) => x.id === dragPage);
+                  if (from >= 0) setPages((list) => reorder(list, from, index));
                 }}
-                onDragEnd={() => setDragTab(null)}
+                onDragEnd={() => setDragPage(null)}
                 onAuxClick={(e) => {
-                  if (e.button === 1) closeTab(t.tabId);
+                  if (e.button === 1) closePage(page.id);
                 }}
               >
                 <button
                   type="button"
                   role="tab"
                   className="tab-label"
-                  aria-selected={activeTab === t.tabId}
-                  title={`${live.username ? `${live.username}@` : ""}${live.host}:${live.port}${broadcast.has(t.tabId) ? "\nBroadcast typing is on" : ""}`}
-                  onClick={() => setActiveTab(t.tabId)}
+                  aria-selected={activePage === page.id}
+                  title={members.map(target).join("\n") + (broadcasting ? "\nBroadcast typing is on" : "")}
+                  onClick={() => setActivePage(page.id)}
                 >
-                  <span className={`dot dot-${t.state}`} aria-hidden="true" />
-                  {broadcast.has(t.tabId) && <BroadcastIcon />}
-                  {live.name}
+                  <span className={`dot dot-${focused?.state ?? "closed"}`} aria-hidden="true" />
+                  {broadcasting && <BroadcastIcon />}
+                  {members.length > 1 && <span className="tab-panes" aria-label={`${members.length} panes`}>{members.length}</span>}
+                  {label}
                 </button>
                 <button
                   type="button"
                   className="tab-close"
-                  aria-label={`Close ${live.name}`}
-                  onClick={() => closeTab(t.tabId)}
+                  aria-label={`Close ${label}`}
+                  onClick={() => closePage(page.id)}
                 >
                   ×
                 </button>
@@ -293,28 +398,71 @@ export default function App() {
             </button>
           </div>
         )}
-        {tabs.map((t) => {
-          const props = {
-            connection: connections.find((c) => c.id === t.connection.id) ?? t.connection,
-            active: activeTab === t.tabId,
-            onState: (state: SessionState) => setTabState(t.tabId, state),
-            onClose: () => closeTab(t.tabId),
-          };
-          // The tab's own protocol decides the view, even if the saved connection is edited later.
-          const protocol = t.connection.protocol;
-          return protocol === "rdp" || protocol === "vnc" ? (
-            <DesktopTab
-              key={t.tabId}
-              protocol={protocol}
-              {...props}
-              attach={t.attach}
-              onPoppedOut={() => closeTab(t.tabId)}
-            />
-          ) : (
-            <TerminalTab key={t.tabId} tabId={t.tabId} {...props} />
-          );
-        })}
-        <section className="pane" hidden={activeTab !== null}>
+        <div className="pages" ref={pagesRef} hidden={activePage === null}>
+          {tabs.map((t) => {
+            const page = pages.find((p) => panes(p.layout).includes(t.tabId));
+            if (!page) return null;
+            const box = arrange(page.layout).boxes.get(t.tabId);
+            const shown = activePage === page.id;
+            const inSplit = page.layout.kind === "split";
+            const props = {
+              connection: connections.find((c) => c.id === t.connection.id) ?? t.connection,
+              active: shown,
+              onState: (state: SessionState) => setTabState(t.tabId, state),
+              onClose: () => closePane(t.tabId),
+            };
+            // The tab's own protocol decides the view, even if the saved connection is edited later.
+            const protocol = t.connection.protocol;
+            return (
+              <div
+                key={t.tabId}
+                className="pane-slot"
+                style={box ? boxStyle(box) : undefined}
+                hidden={!shown}
+                onFocus={() => focusPane(page.id, t.tabId)}
+                onMouseDown={() => focusPane(page.id, t.tabId)}
+              >
+                {protocol === "rdp" || protocol === "vnc" ? (
+                  <DesktopTab protocol={protocol} {...props} attach={t.attach} onPoppedOut={() => closePane(t.tabId)} />
+                ) : (
+                  <TerminalTab
+                    tabId={t.tabId}
+                    {...props}
+                    focused={shown && page.focus === t.tabId}
+                    inSplit={inSplit}
+                    onSplit={(direction) => split(t.tabId, direction)}
+                  />
+                )}
+              </div>
+            );
+          })}
+          {pages
+            .filter((p) => p.id === activePage)
+            .flatMap((p) =>
+              arrange(p.layout).dividers.map((d) => {
+                const row = d.direction === "row";
+                const at = row ? d.box.x + d.box.w * d.ratio : d.box.y + d.box.h * d.ratio;
+                const style = row
+                  ? { left: `${(at * 100).toFixed(4)}%`, top: `${(d.box.y * 100).toFixed(4)}%`, height: `${(d.box.h * 100).toFixed(4)}%` }
+                  : { top: `${(at * 100).toFixed(4)}%`, left: `${(d.box.x * 100).toFixed(4)}%`, width: `${(d.box.w * 100).toFixed(4)}%` };
+                return (
+                  <div
+                    key={`${p.id}:${d.path}`}
+                    className={`pane-divider pane-divider-${d.direction}`}
+                    style={style}
+                    role="separator"
+                    aria-orientation={row ? "vertical" : "horizontal"}
+                    title="Drag to resize; double-click to share evenly"
+                    onMouseDown={(e) => dragDivider(e, p.id, d)}
+                    onDoubleClick={() =>
+                      setPages((list) => list.map((x) => (x.id === p.id ? { ...x, layout: setRatio(x.layout, d.path, 0.5) } : x)))
+                    }
+                  />
+                );
+              }),
+            )}
+        </div>
+        <section className="pane" hidden={activePage !== null}>
           {pane.kind === "connection" && (pane.id === null || editing) ? (
             <ConnectionEditor
               key={paneKey}
@@ -386,7 +534,7 @@ function Welcome({ onNewConnection }: { onNewConnection: () => void }) {
       <ul className="tips">
         <li>Open the same host as many times as you like; every tab is its own session. Drag tabs to reorder them.</li>
         <li>In a terminal, Ctrl+Shift+C copies the selection and Ctrl+Shift+V pastes. Ctrl+click opens a link.</li>
-        <li>Broadcast (Ctrl+Shift+B) types into several terminals at once; Ctrl+Shift+S types a saved snippet.</li>
+        <li>Split a terminal with Alt+Shift+Plus or Alt+Shift+Minus; Broadcast (Ctrl+Shift+B) types into several at once; Ctrl+Shift+S types a saved snippet.</li>
         <li>Files opens an SFTP browser on the same SSH connection; transfers show in the bar below.</li>
         <li>SSH, SFTP, RDP and VNC. Smart cards (CAC/PIV) work for SSH sign-in and RDP redirection.</li>
       </ul>
