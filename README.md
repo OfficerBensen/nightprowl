@@ -13,7 +13,9 @@ Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript fron
 **Connections**
 - Saved connections with name, protocol, host, port, username, auth method, folder, tags, notes and a per-connection crypto profile
 - Folder tree with search; duplicate, edit and delete
-- Quick connect: **Ctrl+K** (**Ctrl+Shift+K** in a terminal) finds a saved connection as you type and opens it; recently opened ones come first
+- Quick connect: **Ctrl+K** (**Ctrl+Shift+K** in a terminal) or **Quick connect** in the app bar finds a saved connection as you type and opens it; recently opened ones come first
+- **Home** (or the logo) goes back to the start page; open sessions stay in their tabs
+- Drag the connection list's right edge to resize it (double-click it to reset); the width is remembered
 - Import and export as JSON (secrets are never exported)
 
 **Sessions**
@@ -213,7 +215,7 @@ src-tauri/tests/     Container definitions for integration tests
 
 ### Where data lives
 
-Saved connections, snippets, known hosts and pinned certificates are in `nightprowl.db` in the app data folder (on Windows `%APPDATA%\dev.nightprowl.app`, on macOS `~/Library/Application Support/dev.nightprowl.app`, on Linux `~/.local/share/dev.nightprowl.app`). Secrets are in the OS keyring. Appearance settings and the ids of recently opened connections (for Quick connect) are in the webview's local storage.
+Saved connections, snippets, known hosts and pinned certificates are in `nightprowl.db` in the app data folder (on Windows `%APPDATA%\dev.nightprowl.app`, on macOS `~/Library/Application Support/dev.nightprowl.app`, on Linux `~/.local/share/dev.nightprowl.app`). Secrets are in the OS keyring. Appearance settings, the connection list's width and the ids of recently opened connections (for Quick connect) are in the webview's local storage.
 
 ## Changelog
 

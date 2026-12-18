@@ -50,8 +50,8 @@
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; overflow: hidden; }
 
-.shell { display: grid; grid-template-columns: 22.75rem 1fr; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
-.workspace { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.shell { display: grid; grid-template-columns: var(--sidebar-width, 22.75rem) 1fr; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
+.workspace { grid-column: 2; grid-row: 2; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .empty { flex: 1; display: grid; place-items: center; height: 100%; }
 .muted { color: var(--muted); }
 .error { color: var(--danger); }
@@ -91,7 +91,7 @@ textarea { resize: vertical; }
 
 /* Sidebar */
 .sidebar {
-  background: var(--panel); border-right: 1px solid var(--border);
+  grid-column: 1; grid-row: 2; background: var(--panel); border-right: 1px solid var(--border);
   display: flex; flex-direction: column; min-height: 0; min-width: 0;
 }
 .side-actions { display: flex; gap: 6px; align-items: center; padding: 12px 12px 10px; }
@@ -144,7 +144,24 @@ textarea { resize: vertical; }
   grid-column: 1 / -1; display: flex; align-items: center; gap: 24px; min-width: 0;
   padding: 6px 12px 6px 14px; background: var(--panel); border-bottom: 1px solid var(--border);
 }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.2308rem; letter-spacing: .3px; flex-shrink: 0; }
+.brand {
+  display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.2308rem; letter-spacing: .3px; flex-shrink: 0;
+  background: none; border: none; padding: 2px 4px; margin: 0 -4px; border-radius: 6px; color: var(--text); cursor: pointer;
+}
+.brand:hover { background: var(--hover); }
+.quick-btn { display: inline-flex; align-items: center; gap: 6px; }
+.quick-btn kbd {
+  font-family: var(--mono); font-size: 0.7692rem; color: var(--muted); padding: 0 4px;
+  border: 1px solid var(--border); border-radius: 4px;
+}
+/* The sidebar's right edge: drag to resize it, double-click to reset. */
+.sidebar-resizer {
+  grid-column: 1; grid-row: 2; justify-self: end; width: 7px; margin-right: -4px; z-index: 6; cursor: col-resize;
+  position: relative;
+}
+.sidebar-resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px; background: transparent; }
+.sidebar-resizer:hover::after, .sidebar-resizer:focus-visible::after, body.resizing-row .sidebar-resizer::after { background: var(--accent); width: 2px; left: 2px; }
+.sidebar-resizer:focus-visible { outline: none; }
 .brand img { width: 28px; height: 28px; }
 .toolbar-tools { display: flex; gap: 6px; min-width: 0; overflow: hidden; }
 .toolbar-tools .link { padding: 6px 8px; font-size: 0.9615rem; }

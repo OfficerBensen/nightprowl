@@ -5,6 +5,9 @@ interface Props {
   onExport: () => void;
   onKnownHosts: () => void;
   onSnippets: () => void;
+  /** Back to the start page: the welcome screen, sessions stay open in their tabs. */
+  onHome: () => void;
+  onQuickConnect: () => void;
   onSmartCards: () => void;
   onAppearance: () => void;
   onAbout: () => void;
@@ -27,6 +30,15 @@ function PaletteIcon() {
   );
 }
 
+function SearchIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="7" cy="7" r="4.8" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <path d="m10.6 10.6 3.6 3.6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 function InfoIcon() {
   return (
     <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true">
@@ -41,11 +53,19 @@ function InfoIcon() {
 export function Toolbar(props: Props) {
   return (
     <header className="toolbar">
-      <div className="brand">
+      <button type="button" className="brand" onClick={props.onHome} title="Home">
         <img src={eyes} alt="" />
         <span>Nightprowl</span>
-      </div>
+      </button>
       <nav className="toolbar-tools" aria-label="Tools">
+        <button type="button" className="link" onClick={props.onHome} title="Back to the start page; open sessions stay in their tabs">
+          Home
+        </button>
+        <button type="button" className="link quick-btn" onClick={props.onQuickConnect} title="Find a saved connection and open it (Ctrl+K)">
+          <SearchIcon />
+          Quick connect
+          <kbd>Ctrl+K</kbd>
+        </button>
         <button type="button" className="link" onClick={props.onImport}>
           Import
         </button>

@@ -16,6 +16,7 @@ import { QuickConnect } from "./components/QuickConnect";
 import { fontSizeKey, stepFontSize } from "./lib/appearance";
 import { useBroadcast } from "./lib/broadcast";
 import { noteConnectionOpened } from "./lib/connectionSearch";
+import { SIDEBAR_MIN, clampSidebar, loadSidebarWidth, saveSidebarWidth, sidebarMax } from "./lib/sidebarWidth";
 import { errorMessage, ipc, type AppInfo, type Connection, type Folder, type SessionState } from "./lib/ipc";
 import {
   MAX_PANES,
@@ -75,6 +76,8 @@ export default function App() {
   const [showQuick, setShowQuick] = useState(false);
   /** What had the keyboard before Quick connect opened, to give it back if nothing is opened. */
   const quickReturnRef = useRef<HTMLElement | null>(null);
+  /** The sidebar's width in px, or null for the stylesheet's default. */
+  const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth);
   const [about, setAbout] = useState<AppInfo | null>(null);
   // Bumped to remount an editor when the same item is reopened.
   const [paneKey, setPaneKey] = useState(0);
@@ -166,6 +169,62 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  function openQuick() {
+    quickReturnRef.current = null;
+    setShowQuick(true);
+  }
+
+  // Keep a remembered sidebar width inside the window when the window gets narrower.
+  useEffect(() => {
+    const onResize = () => setSidebarWidth((w) => (w === null ? null : Math.min(w, sidebarMax())));
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  /** Width the sidebar has on screen now (its default is in rem, so measure it). */
+  const currentSidebarWidth = () => sidebarWidth ?? document.querySelector(".shell > .sidebar")?.getBoundingClientRect().width ?? 364;
+
+  function dragSidebar(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const start = currentSidebarWidth();
+    let last = start;
+    const move = (ev: PointerEvent) => {
+      last = clampSidebar(start + ev.clientX - startX);
+      setSidebarWidth(last);
+    };
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", up);
+      document.body.classList.remove("resizing-row");
+      saveSidebarWidth(last);
+    };
+    document.body.classList.add("resizing-row");
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", up);
+  }
+
+  function sidebarKey(e: React.KeyboardEvent) {
+    const step = e.shiftKey ? 64 : 16;
+    let next: number | null;
+    if (e.key === "ArrowLeft") next = clampSidebar(currentSidebarWidth() - step);
+    else if (e.key === "ArrowRight") next = clampSidebar(currentSidebarWidth() + step);
+    else if (e.key === "Home") next = null;
+    else return;
+    e.preventDefault();
+    setSidebarWidth(next);
+    saveSidebarWidth(next);
+  }
+
+  function goHome() {
+    open({ kind: "empty" });
+  }
 
   function closeQuick(restoreFocus: boolean) {
     setShowQuick(false);
@@ -321,12 +380,14 @@ export default function App() {
   const editingFolder = pane.kind === "folder" && pane.id ? folders.find((f) => f.id === pane.id) : undefined;
 
   return (
-    <div className="shell">
+    <div className="shell" style={sidebarWidth === null ? undefined : ({ "--sidebar-width": `${sidebarWidth}px` } as React.CSSProperties)}>
       <Toolbar
         onImport={doImport}
         onExport={doExport}
         onKnownHosts={() => setShowKnownHosts(true)}
         onSnippets={() => setShowSnippets(true)}
+        onHome={goHome}
+        onQuickConnect={openQuick}
         onSmartCards={() => setShowSmartCards(true)}
         onAppearance={() => setShowAppearance(true)}
         onAbout={() => {
@@ -348,6 +409,23 @@ export default function App() {
         }}
         onNewConnection={() => open({ kind: "connection", id: null, folderId: selectedFolderId() })}
         onNewFolder={() => open({ kind: "folder", id: null, parentId: selectedFolderId() })}
+      />
+      <div
+        className="sidebar-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the connections list"
+        aria-valuemin={SIDEBAR_MIN}
+        aria-valuemax={sidebarMax()}
+        aria-valuenow={Math.round(sidebarWidth ?? 364)}
+        tabIndex={0}
+        title="Drag to resize · double-click to reset"
+        onPointerDown={dragSidebar}
+        onDoubleClick={() => {
+          setSidebarWidth(null);
+          saveSidebarWidth(null);
+        }}
+        onKeyDown={sidebarKey}
       />
       {showKnownHosts && <KnownHostsDialog onClose={() => setShowKnownHosts(false)} />}
       {showSmartCards && <SmartCardDialog onClose={() => setShowSmartCards(false)} />}
