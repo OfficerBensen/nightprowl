@@ -59,19 +59,7 @@ pub async fn open_ssh_session(
         )));
     }
     let secret = resolve_secret(&state, &connection, secret_ref.is_some(), secret)?;
-    // Each jump host signs in with its own stored secret; a missing one is asked for
-    // during the connection (`answer_secret`).
-    let chain = repo::jump_chain(&*state.db.lock()?, &connection)?;
-    let jump_hosts = chain
-        .into_iter()
-        .map(|(hop, hop_ref)| {
-            let secret = resolve_secret(&state, &hop, hop_ref.is_some(), None)?;
-            Ok(JumpHop {
-                connection: hop,
-                secret,
-            })
-        })
-        .collect::<AppResult<Vec<_>>>()?;
+    let jump_hosts = jump_hops(&state, &connection)?;
     let events: Arc<dyn EventSink> = Arc::new(app);
     state.sessions.open_ssh(
         events,
@@ -85,6 +73,23 @@ pub async fn open_ssh_session(
             jump_hosts,
         },
     )
+}
+
+/// The jump hosts (or a VNC connection's SSH tunnel) in front of `connection`, outermost
+/// first. Each signs in with its own stored secret; a missing one is asked for during the
+/// connection (`answer_secret`).
+fn jump_hops(state: &AppState, connection: &Connection) -> AppResult<Vec<JumpHop>> {
+    let chain = repo::jump_chain(&*state.db.lock()?, connection)?;
+    chain
+        .into_iter()
+        .map(|(hop, hop_ref)| {
+            let secret = resolve_secret(state, &hop, hop_ref.is_some(), None)?;
+            Ok(JumpHop {
+                connection: hop,
+                secret,
+            })
+        })
+        .collect()
 }
 
 /// Starts an RDP session for a saved connection. Like `open_ssh_session`; `frames`
@@ -156,6 +161,7 @@ pub async fn open_vnc_session(
         )));
     }
     let secret = resolve_secret(&state, &connection, secret_ref.is_some(), secret)?;
+    let jump_hosts = jump_hops(&state, &connection)?;
     let (width, height) = vnc::clamp_desktop_size(width, height);
     let events: Arc<dyn EventSink> = Arc::new(app);
     state.sessions.open_vnc(
@@ -168,6 +174,7 @@ pub async fn open_vnc_session(
             width,
             height,
             frames: Box::new(move |msg| frames.send(InvokeResponseBody::Raw(msg)).is_ok()),
+            jump_hosts,
         },
     )
 }

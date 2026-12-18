@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import type { HostKeyRequest } from "../lib/ipc";
+import type { HostKeyRequest, SecretRequest } from "../lib/ipc";
 
 export type SecretKind = "password" | "passphrase" | "pin";
 
@@ -144,5 +144,27 @@ export function SecretDialog(props: {
         </div>
       </form>
     </div>
+  );
+}
+
+/** A jump host (or a VNC connection's SSH tunnel) needs a secret it has not saved, or the
+ * saved one was rejected. The answer goes straight back to the backend. */
+export function JumpSecretDialog({
+  request,
+  onAnswer,
+}: {
+  request: SecretRequest;
+  onAnswer: (secret: string | null) => void;
+}) {
+  const what = request.kind === "pin" ? "PIN" : request.kind;
+  return (
+    <SecretDialog
+      key={`${request.connectionName}:${request.kind}:${request.message ?? ""}`}
+      kind={request.kind}
+      title={`${SECRET_LABELS[request.kind]} for jump host "${request.connectionName}"`}
+      message={request.message ?? `${request.connectionName} (${request.host}) has no saved ${what}.`}
+      onSubmit={(secret) => onAnswer(secret)}
+      onCancel={() => onAnswer(null)}
+    />
   );
 }

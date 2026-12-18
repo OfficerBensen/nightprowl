@@ -18,7 +18,7 @@ import {
 } from "../lib/ipc";
 import { fontSizeKey, getAppearance, stepFontSize, terminalTheme, useAppearance } from "../lib/appearance";
 import { FilesPanel } from "./FilesPanel";
-import { HostKeyDialog, SecretDialog, type SecretKind } from "./SessionDialogs";
+import { HostKeyDialog, JumpSecretDialog, SecretDialog, type SecretKind } from "./SessionDialogs";
 
 interface Props {
   connection: Connection;
@@ -396,16 +396,7 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
           {hostKey && (
             <HostKeyDialog key={`${hostKey.status}:${hostKey.fingerprint}`} request={hostKey} onAnswer={answerHostKey} />
           )}
-          {jumpSecret && (
-            <SecretDialog
-              key={`${jumpSecret.connectionName}:${jumpSecret.kind}:${jumpSecret.message ?? ""}`}
-              kind={jumpSecret.kind}
-              title={`${SECRET_TITLES[jumpSecret.kind]} for jump host "${jumpSecret.connectionName}"`}
-              message={jumpSecret.message ?? `${jumpSecret.connectionName} (${jumpSecret.host}) has no saved ${jumpSecret.kind === "pin" ? "PIN" : jumpSecret.kind}.`}
-              onSubmit={(secret) => answerJumpSecret(secret)}
-              onCancel={() => answerJumpSecret(null)}
-            />
-          )}
+          {jumpSecret && <JumpSecretDialog request={jumpSecret} onAnswer={answerJumpSecret} />}
           {secretPrompt && (
             <SecretDialog
               kind={secretPrompt.kind}
@@ -469,12 +460,6 @@ function ForwardRow({ forward: f }: { forward: ForwardStatus }) {
     </>
   );
 }
-
-const SECRET_TITLES: Record<SecretKind, string> = {
-  password: "Password",
-  passphrase: "Key passphrase",
-  pin: "Smart-card PIN",
-};
 
 /** One SSH hop's negotiated algorithms in the info panel. */
 function AlgorithmRows({ heading, algorithms }: { heading: string | null; algorithms: NegotiatedAlgorithms | null }) {

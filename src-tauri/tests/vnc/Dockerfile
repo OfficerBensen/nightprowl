@@ -1,6 +1,8 @@
 # Local TigerVNC server for the ignored VNC integration test (vnc::integration).
 #   docker build -t nightprowl-vnc src-tauri/tests/vnc
-#   docker run --rm -d -p 127.0.0.1:5901-5903:5901-5903 --name nightprowl-vnc nightprowl-vnc
+#   docker run --rm -d --network nightprowl-test -p 127.0.0.1:5901-5903:5901-5903 --name nightprowl-vnc nightprowl-vnc
+# On the same network as the OpenSSH container (tests/sshd/Dockerfile), the SSH tunnel
+# test reaches display :2 as nightprowl-vnc:5902 from inside it.
 #   cd src-tauri && cargo test -- --ignored vnc::integration
 # Display :1 (port 5901) offers VeNCrypt X509Vnc only, with a self-signed certificate,
 # so it covers TLS, the certificate prompt and pinning. Display :2 (port 5902) offers

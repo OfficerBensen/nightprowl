@@ -300,13 +300,18 @@ impl SessionManager {
         db: Arc<Db>,
         params: VncParams,
     ) -> AppResult<()> {
+        // An SSH tunnel's hops may sign in with a smart card.
+        let cards = CardAuth {
+            manager: self.cards.clone(),
+            module: smartcard::module_path(&db)?.0,
+        };
         let (tx, rx) = mpsc::unbounded_channel();
-        let (host_key_reply, _) = self.register(params.id, Control::Vnc { tx })?;
+        let (host_key, secret) = self.register(params.id, Control::Vnc { tx })?;
         let manager = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
             let id = params.id;
             let emit = Arc::new(Emitter { events, id });
-            vnc::run(emit, db, params, rx, host_key_reply).await;
+            vnc::run(emit, db, params, rx, Replies { host_key, secret }, cards).await;
             manager.remove(id);
         });
         Ok(())
@@ -603,8 +608,8 @@ const SECRET_PROMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_sec
 const MAX_SECRET_PROMPTS: usize = 3;
 
 /// The answer slots of an SSH session's prompts.
-struct Replies {
-    host_key: HostKeyReply,
+pub(crate) struct Replies {
+    pub(crate) host_key: HostKeyReply,
     secret: SecretReply,
 }
 
@@ -710,6 +715,56 @@ async fn open_hop(
     Ok((connected.handle, info))
 }
 
+/// The chain of jump hosts a session goes through (SSH's ProxyJump, or the SSH tunnel of a
+/// VNC connection), each connected inside a `direct-tcpip` channel of the one before. It
+/// stays up for as long as the session: each hop carries the next.
+#[derive(Default)]
+pub(crate) struct Tunnel {
+    hops: Vec<Handle<ClientHandler>>,
+    /// The hops, outermost first, for the info panel.
+    pub(crate) info: Vec<JumpHostInfo>,
+}
+
+impl Tunnel {
+    /// Connects and signs in to each hop in turn; a missing or rejected secret is asked for.
+    pub(crate) async fn open(
+        &mut self,
+        emit: &Arc<Emitter>,
+        db: &Arc<Db>,
+        replies: &Replies,
+        cards: &CardAuth,
+        hops: Vec<JumpHop>,
+    ) -> Result<(), SessionError> {
+        for hop in hops {
+            let name = hop.connection.name.clone();
+            emit.status(&SessionStatus::Connecting);
+            let (handle, info) = open_hop(emit, db, replies, cards, hop, self.via()).await?;
+            tracing::debug!(jump_host = %name, "jump host ready");
+            self.hops.push(handle);
+            self.info.push(info);
+        }
+        Ok(())
+    }
+
+    /// The innermost hop, which makes the next connection; `None` with no hops.
+    pub(crate) fn via(&self) -> Option<client::Via<'_>> {
+        self.hops
+            .last()
+            .zip(self.info.last())
+            .map(|(h, i)| client::Via {
+                handle: h,
+                name: &i.name,
+            })
+    }
+
+    /// Disconnects the hops, innermost first.
+    pub(crate) async fn close(self) {
+        for hop in self.hops.into_iter().rev() {
+            let _ = hop.disconnect(Disconnect::ByApplication, "", "en").await;
+        }
+    }
+}
+
 /// The X11 forwarding target: `DISPLAY` when set, else the bundled X server (Windows
 /// installers), else `localhost:0` on Windows.
 async fn local_x11(xserver: &Arc<BundledXServer>) -> Option<Result<X11Forward, String>> {
@@ -788,26 +843,13 @@ async fn run_ssh(
 
     // The user may close the tab while we connect; watch for that.
     // Jump hosts stay connected for as long as the session: each carries the next.
-    let mut hops: Vec<Handle<ClientHandler>> = Vec::new();
-    let mut hop_info: Vec<JumpHostInfo> = Vec::new();
+    let mut tunnel = Tunnel::default();
     let connect = async {
-        for hop in jump_hosts {
-            let name = hop.connection.name.clone();
-            let via = hops.last().zip(hop_info.last()).map(|(h, i)| client::Via {
-                handle: h,
-                name: &i.name,
-            });
-            emit.status(&SessionStatus::Connecting);
-            let (handle, info) = open_hop(&emit, &db, &replies, &cards, hop, via).await?;
-            tracing::debug!(jump_host = %name, "jump host ready");
-            hops.push(handle);
-            hop_info.push(info);
-        }
+        tunnel
+            .open(&emit, &db, &replies, &cards, jump_hosts)
+            .await?;
         emit.status(&SessionStatus::Connecting);
-        let via = hops.last().zip(hop_info.last()).map(|(h, i)| client::Via {
-            handle: h,
-            name: &i.name,
-        });
+        let via = tunnel.via();
         let mut connected = client::connect(&conn, gate, x11.clone(), routes.clone(), via).await?;
         emit.status(&SessionStatus::Authenticating);
         client::authenticate(&mut connected.handle, &conn, secret, &cards).await?;
@@ -880,7 +922,7 @@ async fn run_ssh(
         algorithms,
         rdp: None,
         vnc: None,
-        jump_hosts: hop_info,
+        jump_hosts: tunnel.info.clone(),
         forwards: forwards.clone(),
     });
 
@@ -926,10 +968,7 @@ async fn run_ssh(
     // Stops the listeners and the connections going through them.
     drop(running_forwards);
     let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
-    // Innermost first: each jump host carried the one after it.
-    for hop in hops.into_iter().rev() {
-        let _ = hop.disconnect(Disconnect::ByApplication, "", "en").await;
-    }
+    tunnel.close().await;
     tracing::info!(session = %id, ?exit_status, "ssh disconnected");
     emit.status(&SessionStatus::Closed { exit_status });
 }

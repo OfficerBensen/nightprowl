@@ -11,6 +11,7 @@ import {
   type DesktopScaling,
   type Folder,
   type Protocol,
+  isLoopback,
   type SecretUpdate,
 } from "../lib/ipc";
 import { ConfirmButton } from "./ConfirmButton";
@@ -469,11 +470,38 @@ export function ConnectionEditor(props: Props) {
           </p>
         )}
 
-        {form.protocol === "vnc" && form.cryptoProfile === "legacy" && (
+        {form.protocol === "vnc" && (
+          <label className="span-2">
+            SSH tunnel
+            <select value={form.jumpHostId ?? ""} onChange={(e) => set("jumpHostId", e.target.value || null)}>
+              <option value="">None (connect directly)</option>
+              {jumpHostOptions(connections, connection?.id ?? null).map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.username ? `${c.username}@` : ""}
+                  {c.host}:{c.port})
+                </option>
+              ))}
+            </select>
+            <span className="hint">
+              Carries the VNC session inside a saved SSH connection (and its jump hosts), whose host key is checked as
+              usual. The host and port above are reached from the SSH server: use localhost when the VNC server runs on
+              it.
+            </span>
+          </label>
+        )}
+
+        {form.protocol === "vnc" && form.cryptoProfile === "legacy" && !form.jumpHostId && (
           <p className="warning span-2" role="alert">
             TLS is still used when the server offers it. Otherwise the session, including everything typed, crosses the
             network unencrypted, and the password is protected only by a weak DES challenge (and only its first 8
-            characters count). Use it on a trusted network or through an SSH tunnel.
+            characters count). Use it on a trusted network, or choose an SSH tunnel above to encrypt it.
+          </p>
+        )}
+
+        {form.protocol === "vnc" && form.cryptoProfile === "legacy" && form.jumpHostId && !isLoopback(form.host) && (
+          <p className="warning span-2" role="alert">
+            The SSH tunnel encrypts the way to its server, but from there to {form.host || "the VNC server"} plain VNC
+            is still unencrypted. If the VNC server runs on the SSH server, set the host to localhost.
           </p>
         )}
 

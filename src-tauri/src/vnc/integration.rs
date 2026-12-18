@@ -3,6 +3,9 @@
 //! Override the ports with NIGHTPROWL_TEST_VNC_TLS_PORT (default 5901, VeNCrypt X509Vnc)
 //! NIGHTPROWL_TEST_VNC_PLAIN_PORT (default 5902, plain VncAuth) and
 //! NIGHTPROWL_TEST_VNC_ANON_PORT (default 5903, anonymous-TLS VeNCrypt + VncAuth) on 127.0.0.1.
+//! The SSH tunnel test also needs the OpenSSH container (see tests/sshd/Dockerfile) on the
+//! same Docker network as this one, where it reaches the VNC server as
+//! NIGHTPROWL_TEST_VNC_TUNNEL_HOST (default "nightprowl-vnc", the container's name).
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -14,8 +17,8 @@ use super::VncParams;
 use super::input::InputEvent;
 use crate::db::Db;
 use crate::db::models::{AuthMethod, Connection, CryptoProfile, Protocol};
-use crate::session::SessionManager;
 use crate::session::integration::{Capture, wait_for};
+use crate::session::{JumpHop, SessionManager};
 
 type Frames = Arc<Mutex<Vec<Vec<u8>>>>;
 
@@ -56,6 +59,15 @@ fn open(
     db: &Arc<Db>,
     conn: Connection,
 ) -> (Uuid, Arc<Capture>, Frames) {
+    open_via(manager, db, conn, Vec::new())
+}
+
+fn open_via(
+    manager: &Arc<SessionManager>,
+    db: &Arc<Db>,
+    conn: Connection,
+    jump_hosts: Vec<JumpHop>,
+) -> (Uuid, Arc<Capture>, Frames) {
     let capture = Arc::new(Capture::default());
     let frames: Frames = Arc::default();
     let sink = frames.clone();
@@ -74,6 +86,7 @@ fn open(
                     sink.lock().unwrap().push(msg);
                     true
                 }),
+                jump_hosts,
             },
         )
         .unwrap();
@@ -213,4 +226,51 @@ async fn anonymous_tls_is_refused_and_legacy_falls_back() {
     );
     assert!(!capture.has(":hostkey"));
     manager.close(id).unwrap();
+}
+
+/// Plain VNC through an SSH tunnel: the SSH server's host key is asked about (naming it as
+/// the jump host), then the VNC server is reached from there.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the local TigerVNC and OpenSSH containers on one network"]
+async fn integration_vnc_through_ssh_tunnel() {
+    let manager = Arc::new(SessionManager::default());
+    let db = Arc::new(Db::open_in_memory().unwrap());
+    let mut conn = connection(5902, CryptoProfile::Legacy);
+    conn.host = std::env::var("NIGHTPROWL_TEST_VNC_TUNNEL_HOST")
+        .unwrap_or_else(|_| "nightprowl-vnc".into());
+    let mut ssh = crate::session::integration::connection(CryptoProfile::Modern);
+    ssh.name = "tunnel".into();
+    let hop = JumpHop {
+        connection: ssh,
+        secret: Some(Zeroizing::new("nightprowl".into())),
+    };
+    let (id, capture, frames) = open_via(&manager, &db, conn, vec![hop]);
+
+    assert!(
+        wait_for(&capture, |c| c.has(":hostkey")).await,
+        "no host key prompt: {:?}",
+        capture.events.lock().unwrap()
+    );
+    let prompt = capture
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(n, _)| n.ends_with(":hostkey"))
+        .map(|(_, v)| v.clone())
+        .unwrap();
+    assert_eq!(prompt["jumpHost"], "tunnel", "{prompt}");
+    manager.answer_host_key(id, true).unwrap();
+    assert!(
+        connected(&capture).await,
+        "{:?}",
+        capture.events.lock().unwrap()
+    );
+    let vnc = capture.last_status()["vnc"].clone();
+    assert_eq!(vnc["security"], "VNC authentication", "{vnc}");
+    assert_eq!(vnc["encrypted"], false);
+    assert_eq!(vnc["tunnel"][0]["name"], "tunnel", "{vnc}");
+    assert!(wait_frames(&frames, |m| m[0] == 1).await, "no frame data");
+    manager.close(id).unwrap();
+    assert!(wait_for(&capture, |c| c.states().iter().any(|s| s == "closed")).await);
 }

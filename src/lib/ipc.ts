@@ -235,6 +235,8 @@ export interface VncInfo {
   clipboard: boolean;
   width: number;
   height: number;
+  /** The SSH tunnel's hops, outermost first; empty when connected directly. */
+  tunnel: JumpHostInfo[];
 }
 
 /** Mirrors `vnc::input::InputEvent`: like RDP's, but keys are X11 keysyms. */

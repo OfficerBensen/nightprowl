@@ -1,7 +1,10 @@
 # Local OpenSSH server (with SFTP) for the ignored integration tests
 # (session::integration, sftp::integration).
 #   docker build -t nightprowl-sshd src-tauri/tests/sshd
-#   docker run --rm -d -p 127.0.0.1:2222:22 --name nightprowl-sshd nightprowl-sshd
+#   docker network create nightprowl-test
+#   docker run --rm -d --network nightprowl-test -p 127.0.0.1:2222:22 --name nightprowl-sshd nightprowl-sshd
+# (The network lets the VNC-over-SSH test reach the VNC container from here; see
+# tests/vnc/Dockerfile.)
 #   cd src-tauri && cargo test -- --ignored integration
 # The Legacy-profile test also needs a second container limited to old algorithms
 # (in Git Bash, prefix with MSYS_NO_PATHCONV=1):

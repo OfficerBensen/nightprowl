@@ -15,6 +15,13 @@
 //! framebuffer update. The session task requests the next update at most every
 //! `FRAME_INTERVAL` and turns input and resizes into client messages.
 //!
+//! SSH tunnel: a connection whose `jump_host_id` names a saved SSH connection reaches the
+//! VNC server through it (and that connection's own jump hosts), as a `direct-tcpip`
+//! channel opened by the SSH server; each hop's host key is checked as for SSH sessions.
+//! The security rules above do not change: plain VNC still needs "Allow unencrypted", but
+//! then only the stretch from the SSH server to the VNC server is unencrypted (nothing,
+//! when the VNC server runs on the SSH server itself and is reached as localhost).
+//!
 //! Shared clipboard (only with the connection's "Share clipboard"; see crate::clipboard):
 //! ServerCutText goes to the local clipboard, and the local clipboard is sent as
 //! ClientCutText when the frontend asks for a sync. Without it, ServerCutText is skipped
@@ -44,8 +51,10 @@ use crate::db::models::{AuthMethod, Connection, CryptoProfile};
 use crate::db::tls_certs::Service;
 use crate::rdp::FrameSink;
 use crate::rdp::frames::{self, DirtyRegion, SharedFrames};
-use crate::session::{Emitter, HostKeyReply, SessionStatus};
-use crate::ssh::client::SessionError;
+use crate::session::{
+    Emitter, HostKeyReply, JumpHop, JumpHostInfo, Replies, SessionStatus, Tunnel,
+};
+use crate::ssh::client::{self, CardAuth, SessionError};
 use crate::tls;
 use decode::{Framebuffer, Wire, Zrle, protocol};
 use input::{InputEvent, InputState};
@@ -94,6 +103,8 @@ pub struct VncParams {
     pub width: u16,
     pub height: u16,
     pub frames: FrameSink,
+    /// The SSH tunnel to go through, outermost hop first; empty to connect directly.
+    pub jump_hosts: Vec<JumpHop>,
 }
 
 /// Security of the established session, for the tab's info panel and the log.
@@ -116,6 +127,8 @@ pub struct VncInfo {
     pub clipboard: bool,
     pub width: u16,
     pub height: u16,
+    /// The SSH tunnel's hops, outermost first; empty when connected directly.
+    pub tunnel: Vec<JumpHostInfo>,
 }
 
 struct Connected {
@@ -140,6 +153,53 @@ struct Ctx<'a> {
     db: &'a Db,
     conn: &'a Connection,
     secret: Option<&'a Zeroizing<String>>,
+    /// The SSH tunnel's last hop, which opens the connection to the VNC server.
+    via: Option<client::Via<'a>>,
+}
+
+/// Opens the TCP connection to the VNC server: directly, or from the SSH tunnel's server.
+async fn open_stream(ctx: &Ctx<'_>) -> Result<BoxStream, SessionError> {
+    let conn = ctx.conn;
+    let Some(via) = &ctx.via else {
+        let tcp = tokio::time::timeout(
+            TCP_CONNECT_TIMEOUT,
+            TcpStream::connect((conn.host.as_str(), conn.port)),
+        )
+        .await
+        .map_err(|_| SessionError::new("network", "the connection timed out"))?
+        .map_err(|e| net_error("could not connect", &e))?;
+        let _ = tcp.set_nodelay(true);
+        return Ok(Box::new(tcp));
+    };
+    let channel = tokio::time::timeout(
+        TCP_CONNECT_TIMEOUT,
+        via.handle.channel_open_direct_tcpip(
+            conn.host.as_str(),
+            u32::from(conn.port),
+            "0.0.0.0",
+            0,
+        ),
+    )
+    .await
+    .map_err(|_| {
+        SessionError::new(
+            "network",
+            format!(
+                "timed out connecting to {}:{} through SSH tunnel '{}'",
+                conn.host, conn.port, via.name
+            ),
+        )
+    })?
+    .map_err(|e| {
+        SessionError::new(
+            "network",
+            format!(
+                "SSH tunnel '{}' could not connect to {}:{}: {e}",
+                via.name, conn.host, conn.port
+            ),
+        )
+    })?;
+    Ok(Box::new(channel.into_stream()))
 }
 
 async fn connect(ctx: &Ctx<'_>) -> Result<Connected, SessionError> {
@@ -166,15 +226,7 @@ async fn connect(ctx: &Ctx<'_>) -> Result<Connected, SessionError> {
 async fn attempt(ctx: &Ctx<'_>, skip_vencrypt: bool) -> Result<Option<Connected>, SessionError> {
     let conn = ctx.conn;
     let allow_insecure = conn.crypto_profile == CryptoProfile::Legacy;
-    let tcp = tokio::time::timeout(
-        TCP_CONNECT_TIMEOUT,
-        TcpStream::connect((conn.host.as_str(), conn.port)),
-    )
-    .await
-    .map_err(|_| SessionError::new("network", "the connection timed out"))?
-    .map_err(|e| net_error("could not connect", &e))?;
-    let _ = tcp.set_nodelay(true);
-    let mut stream: BoxStream = Box::new(tcp);
+    let mut stream = open_stream(ctx).await?;
 
     let (version, offered) = timed(async {
         let v = rfb::handshake_version(&mut stream).await?;
@@ -280,6 +332,7 @@ async fn attempt(ctx: &Ctx<'_>, skip_vencrypt: bool) -> Result<Option<Connected>
         clipboard: conn.shared_clipboard,
         width: init.width,
         height: init.height,
+        tunnel: Vec::new(),
     };
     Ok(Some(Connected { stream, init, info }))
 }
@@ -289,7 +342,8 @@ pub async fn run(
     db: Arc<Db>,
     params: VncParams,
     mut rx: mpsc::UnboundedReceiver<VncCmd>,
-    host_key_reply: HostKeyReply,
+    replies: Replies,
+    cards: CardAuth,
 ) {
     let VncParams {
         id,
@@ -298,16 +352,26 @@ pub async fn run(
         width,
         height,
         frames,
+        jump_hosts,
     } = params;
     emit.status(&SessionStatus::Connecting);
-    tracing::info!(session = %id, connection = %conn.id, host = %conn.host, port = conn.port, "vnc connecting");
+    tracing::info!(session = %id, connection = %conn.id, host = %conn.host, port = conn.port, tunnel_hops = jump_hosts.len(), "vnc connecting");
 
-    let ctx = Ctx {
-        emit: &emit,
-        reply: &host_key_reply,
-        db: &db,
-        conn: &conn,
-        secret: secret.as_ref(),
+    let mut tunnel = Tunnel::default();
+    let connect_all = async {
+        tunnel
+            .open(&emit, &db, &replies, &cards, jump_hosts)
+            .await?;
+        emit.status(&SessionStatus::Connecting);
+        let ctx = Ctx {
+            emit: &emit,
+            reply: &replies.host_key,
+            db: &db,
+            conn: &conn,
+            secret: secret.as_ref(),
+            via: tunnel.via(),
+        };
+        connect(&ctx).await
     };
     let early_close = async {
         loop {
@@ -318,7 +382,7 @@ pub async fn run(
         }
     };
     let connected = tokio::select! {
-        r = connect(&ctx) => match r {
+        r = connect_all => match r {
             Ok(c) => c,
             Err(e) => { emit.fail(e); return; }
         },
@@ -329,7 +393,12 @@ pub async fn run(
         }
     };
     drop(secret);
-    let Connected { stream, init, info } = connected;
+    let Connected {
+        stream,
+        init,
+        mut info,
+    } = connected;
+    info.tunnel = tunnel.info.clone();
     let attach_info = info.clone();
     tracing::info!(
         session = %id,
@@ -344,7 +413,11 @@ pub async fn run(
         "vnc connected"
     );
     if !info.encrypted {
-        tracing::warn!(session = %id, "vnc session is not encrypted (Legacy profile)");
+        if attach_info.tunnel.is_empty() {
+            tracing::warn!(session = %id, "vnc session is not encrypted (Legacy profile)");
+        } else {
+            tracing::info!(session = %id, "plain vnc inside the SSH tunnel");
+        }
     }
     emit.status(&SessionStatus::Connected {
         algorithms: None,
@@ -354,7 +427,7 @@ pub async fn run(
         forwards: Vec::new(),
     });
 
-    match active_session(
+    let ended = active_session(
         stream,
         &init,
         &attach_info,
@@ -362,8 +435,9 @@ pub async fn run(
         &mut rx,
         (width, height),
     )
-    .await
-    {
+    .await;
+    tunnel.close().await;
+    match ended {
         Ok(reason) => {
             tracing::info!(session = %id, ?reason, "vnc disconnected");
             emit.status(&SessionStatus::Closed { exit_status: None });

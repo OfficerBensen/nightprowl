@@ -258,7 +258,8 @@ pub struct Connection {
     pub shared_clipboard: bool,
     /// RDP and VNC only: fit to the window or show 1:1 when the desktop opens.
     pub desktop_scaling: DesktopScaling,
-    /// SSH and SFTP only: the saved SSH connection to go through (ProxyJump).
+    /// SSH and SFTP: the saved SSH connection to go through (ProxyJump). VNC: the SSH
+    /// connection to tunnel the VNC stream through.
     pub jump_host_id: Option<String>,
     /// SSH and SFTP only: port forwards opened with the session.
     pub port_forwards: Vec<PortForward>,
@@ -464,12 +465,15 @@ impl ConnectionInput {
         if !matches!(self.protocol, Protocol::Rdp | Protocol::Vnc) {
             self.desktop_scaling = DesktopScaling::Fit;
         }
-        // Jump hosts carry SSH; RDP and VNC connect directly. Whether the jump host
-        // exists and makes no cycle is checked against the store (repo.rs).
-        self.jump_host_id = self
-            .jump_host_id
-            .map(|j| j.trim().to_owned())
-            .filter(|j| !j.is_empty() && matches!(self.protocol, Protocol::Ssh | Protocol::Sftp));
+        // Jump hosts carry SSH, and tunnel VNC; RDP connects directly. Whether the jump
+        // host exists and makes no cycle is checked against the store (repo.rs).
+        self.jump_host_id = self.jump_host_id.map(|j| j.trim().to_owned()).filter(|j| {
+            !j.is_empty()
+                && matches!(
+                    self.protocol,
+                    Protocol::Ssh | Protocol::Sftp | Protocol::Vnc
+                )
+        });
         // Port forwards ride on the SSH connection.
         self.port_forwards = if matches!(self.protocol, Protocol::Ssh | Protocol::Sftp) {
             normalize_forwards(std::mem::take(&mut self.port_forwards))?

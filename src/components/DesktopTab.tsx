@@ -4,10 +4,13 @@ import {
   errorMessage,
   ipc,
   listenSession,
+  isLoopback,
   type Connection,
   type HostKeyRequest,
+  type JumpHostInfo,
   type RdpInfo,
   type RdpInputEvent,
+  type SecretRequest,
   type SessionState,
   type SessionStatus,
   type VncInfo,
@@ -15,7 +18,7 @@ import {
 } from "../lib/ipc";
 import { KEYSYM_ALT_L, KEYSYM_CONTROL_L, KEYSYM_DELETE, keysymFor } from "../lib/keysyms";
 import { SCANCODES, SC_ALT, SC_CONTROL, SC_DELETE } from "../lib/scancodes";
-import { HostKeyDialog, SecretDialog } from "./SessionDialogs";
+import { HostKeyDialog, JumpSecretDialog, SecretDialog } from "./SessionDialogs";
 
 export type DesktopProtocol = "rdp" | "vnc";
 
@@ -137,6 +140,8 @@ export function DesktopTab({
   const [info, setInfo] = useState<{ rdp: RdpInfo | null; vnc: VncInfo | null } | null>(null);
   const [hostKey, setHostKey] = useState<HostKeyRequest | null>(null);
   const [secretPrompt, setSecretPrompt] = useState<string | null | false>(false);
+  /** A hop of the VNC connection's SSH tunnel needs a secret; answered straight to the backend. */
+  const [jumpSecret, setJumpSecret] = useState<SecretRequest | null>(null);
   const [showInfo, setShowInfo] = useState(false);
   const [desktop, setDesktop] = useState<{ width: number; height: number } | null>(null);
   // Starts at the connection's saved scaling: fit to the window, or 1:1 with scrollbars.
@@ -179,6 +184,7 @@ export function DesktopTab({
     // Focus the viewport so R / Enter work (unless a dialog takes focus instead).
     if (s.state === "closed" || s.state === "error") requestAnimationFrame(() => viewportRef.current?.focus());
     if (s.state !== "hostKey") setHostKey(null);
+    if (s.state === "connected" || s.state === "closed" || s.state === "error") setJumpSecret(null);
     if (s.state === "connected") {
       setInfo({ rdp: s.rdp, vnc: s.vnc });
       canvasRef.current?.focus();
@@ -256,6 +262,9 @@ export function DesktopTab({
         },
         onHostKey: (req) => {
           if (sessionRef.current?.id === id) setHostKey(req);
+        },
+        onSecret: (req) => {
+          if (sessionRef.current?.id === id) setJumpSecret(req);
         },
       });
       if (gen !== genRef.current) {
@@ -548,6 +557,12 @@ export function DesktopTab({
     applyStatus({ state: "closed", exitStatus: null });
   }
 
+  function answerJumpSecret(secret: string | null) {
+    const s = sessionRef.current;
+    setJumpSecret(null);
+    if (s) void ipc.answerSecret(s.id, secret).catch(() => undefined);
+  }
+
   function answerHostKey(accept: boolean) {
     const s = sessionRef.current;
     setHostKey(null);
@@ -557,6 +572,9 @@ export function DesktopTab({
   const busy = status.state === "connecting" || status.state === "hostKey" || status.state === "authenticating";
   const ended = status.state === "closed" || status.state === "error";
   const connected = status.state === "connected";
+
+  /** The VNC connection's SSH tunnel, outermost hop first. */
+  const tunnel = info?.vnc?.tunnel ?? [];
 
   return (
     <div className="session" hidden={!active}>
@@ -584,12 +602,28 @@ export function DesktopTab({
             Clipboard shared
           </span>
         )}
-        {info?.vnc && !info.vnc.encrypted && (
+        {tunnel.length > 0 && (
+          <span
+            className="badge"
+            title={`Through SSH: ${tunnel.map((j) => `${j.name} (${j.host}:${j.port})`).join(", then ")}. ${connection.host}:${connection.port} is reached from ${tunnel[tunnel.length - 1]?.name ?? "the SSH server"}.`}
+          >
+            via {tunnel.map((j) => j.name).join(" → ")}
+          </span>
+        )}
+        {info?.vnc && !info.vnc.encrypted && tunnel.length === 0 && (
           <span
             className="badge badge-warn"
             title="Plain VNC: the session, and the password challenge, cross the network unencrypted"
           >
             Not encrypted
+          </span>
+        )}
+        {info?.vnc && !info.vnc.encrypted && tunnel.length > 0 && (
+          <span
+            className="badge"
+            title={`Plain VNC inside SSH: only the stretch from ${tunnel[tunnel.length - 1]?.name ?? "the SSH server"} to ${connection.host} is unencrypted${isLoopback(connection.host) ? ", and that stays on the SSH server" : ""}`}
+          >
+            SSH tunnel
           </span>
         )}
         <span className="muted">{status.state === "error" ? status.error.message : STATE_TEXT[status.state]}</span>
@@ -690,7 +724,7 @@ export function DesktopTab({
         )}
       </div>
 
-      {showInfo && info && <InfoPanel rdp={info.rdp} vnc={info.vnc} desktop={desktop} />}
+      {showInfo && info && <InfoPanel rdp={info.rdp} vnc={info.vnc} desktop={desktop} tunnel={tunnel} />}
 
       <div className="session-body">
         <div
@@ -740,9 +774,10 @@ export function DesktopTab({
               key={`${hostKey.status}:${hostKey.fingerprint}`}
               request={hostKey}
               onAnswer={answerHostKey}
-              noun="certificate"
+              noun={hostKey.jumpHost ? "host key" : "certificate"}
             />
           )}
+          {jumpSecret && <JumpSecretDialog request={jumpSecret} onAnswer={answerJumpSecret} />}
           {secretPrompt !== false && (
             <SecretDialog
               kind="password"
@@ -785,19 +820,43 @@ function TlsRows(p: {
   );
 }
 
+/** One hop of a VNC connection's SSH tunnel in the info panel. */
+function TunnelRow({ hop, index }: { hop: JumpHostInfo; index: number }) {
+  const a = hop.algorithms;
+  return (
+    <>
+      <dt>{index === 0 ? "SSH tunnel" : "then"}</dt>
+      <dd>
+        {hop.name} ({hop.host}:{hop.port})
+        {a && ` ${a.kex}, ${a.cipherClientToServer}`}
+        {a && a.legacy.length > 0 && <span className="warn-text"> weak: {a.legacy.join(", ")}</span>}
+      </dd>
+    </>
+  );
+}
+
 function InfoPanel({
   rdp,
   vnc,
   desktop,
+  tunnel,
 }: {
   rdp: RdpInfo | null;
   vnc: VncInfo | null;
   desktop: { width: number; height: number } | null;
+  tunnel: JumpHostInfo[];
 }) {
+  const plain = vnc !== null && !vnc.encrypted;
   return (
     <dl className="session-info">
       <dt>Security</dt>
-      <dd>{rdp?.security ?? (vnc && `${vnc.security}${vnc.encrypted ? "" : " (not encrypted)"}`)}</dd>
+      <dd>
+        {rdp?.security ??
+          (vnc && `${vnc.security}${plain ? (tunnel.length > 0 ? " (unencrypted, inside SSH)" : " (not encrypted)") : ""}`)}
+      </dd>
+      {tunnel.map((j, i) => (
+        <TunnelRow key={`${i}:${j.name}`} hop={j} index={i} />
+      ))}
       {rdp && (
         <TlsRows
           version={rdp.tlsVersion}

@@ -506,6 +506,20 @@ mod tests {
         assert!(set_jump_host(&conn, &bastion.id, Some(&bastion.id)).is_err());
         assert!(named(&conn, "ghost", Some("missing")).is_err());
 
+        // VNC can be tunnelled through one, but cannot be one.
+        let mut vnc = ssh_input();
+        vnc.protocol = Protocol::Vnc;
+        vnc.port = 5900;
+        vnc.jump_host_id = Some(inner.id.clone());
+        let vnc = insert_connection(&conn, &new_id(), vnc, None).unwrap();
+        let chain: Vec<String> = jump_chain(&conn, &vnc)
+            .unwrap()
+            .into_iter()
+            .map(|(c, _)| c.name)
+            .collect();
+        assert_eq!(chain, ["bastion", "inner"]);
+        assert!(named(&conn, "via-vnc", Some(&vnc.id)).is_err());
+
         // RDP connections never have one, and cannot be one.
         let mut rdp = ssh_input();
         rdp.protocol = Protocol::Rdp;
