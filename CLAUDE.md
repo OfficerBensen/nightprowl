@@ -158,7 +158,7 @@ All of these are planned for 0.3.0. Tick each one off here when it lands.
 
 \- \[x] Shared clipboard for RDP and VNC, opt-in per connection (clipboard contents can hold secrets; never log them)
 
-\- \[ ] Full screen for pop-out desktop windows (F11 and a button)
+\- \[x] Full screen for pop-out desktop windows (F11 and a button)
 
 \- \[ ] Desktop scaling choice: fit to window (today's behavior) or 1:1 with scrollbars
 

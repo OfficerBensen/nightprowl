@@ -32,6 +32,10 @@ interface Props {
   inWindow?: boolean;
   /** Offers "Pop out": called once the session has moved to its own window. */
   onPoppedOut?: () => void;
+  /** Pop-out window: whether it is full screen now. */
+  fullscreen?: boolean;
+  /** Pop-out window: offers "Full screen" (F11). */
+  onToggleFullscreen?: () => void;
 }
 
 type InputEvent = RdpInputEvent | VncInputEvent;
@@ -113,6 +117,8 @@ export function DesktopTab({
   attach,
   inWindow = false,
   onPoppedOut,
+  fullscreen = false,
+  onToggleFullscreen,
 }: Props) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -641,6 +647,23 @@ export function DesktopTab({
         <button type="button" onClick={() => setShowInfo((v) => !v)} aria-pressed={showInfo} disabled={!info}>
           Info
         </button>
+        {onToggleFullscreen && (
+          <button
+            type="button"
+            onClick={() => {
+              onToggleFullscreen();
+              canvasRef.current?.focus();
+            }}
+            aria-pressed={fullscreen}
+            title={
+              fullscreen
+                ? "Leave full screen (F11). The toolbar shows when you move the pointer to the top edge"
+                : "Fill the whole screen with this desktop (F11)"
+            }
+          >
+            {fullscreen ? "Exit full screen" : "Full screen"}
+          </button>
+        )}
         {inWindow && connected && (
           <button
             type="button"

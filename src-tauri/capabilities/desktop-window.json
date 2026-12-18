@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "desktop-window",
-  "description": "Pop-out RDP and VNC desktop windows (desktop-<session id>): take over one session, send its input, resize it, sync its shared clipboard, close it or hand it back to a tab. Reads the saved connection list for the window's header; no other commands.",
+  "description": "Pop-out RDP and VNC desktop windows (desktop-<session id>): take over one session, send its input, resize it, sync its shared clipboard, close it or hand it back to a tab, and put its own window in and out of full screen. Reads the saved connection list for the window's header; no other commands.",
   "windows": [
     "desktop-*"
   ],
@@ -17,6 +17,8 @@
     "allow-close-session",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
-    "core:window:allow-close"
+    "core:window:allow-close",
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-is-fullscreen"
   ]
 }
