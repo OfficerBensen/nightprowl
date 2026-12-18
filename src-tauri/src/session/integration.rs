@@ -85,6 +85,7 @@ pub(crate) fn connection(profile: CryptoProfile) -> Connection {
         notes: String::new(),
         crypto_profile: profile,
         x11_forwarding: false,
+        shared_clipboard: false,
         has_secret: true,
         created_at: 0,
         updated_at: 0,

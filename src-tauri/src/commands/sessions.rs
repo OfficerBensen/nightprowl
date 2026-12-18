@@ -363,6 +363,16 @@ pub fn vnc_resize(
         .vnc_resize(parse_id(&session_id)?, width, height)
 }
 
+/// The RDP or VNC desktop got keyboard focus. If its connection shares the clipboard,
+/// the local clipboard's text is offered to the server when it changed. The text itself
+/// never passes through the frontend.
+#[tauri::command]
+pub fn desktop_clipboard_sync(state: State<'_, AppState>, session_id: String) -> AppResult<()> {
+    state
+        .sessions
+        .desktop_clipboard_sync(parse_id(&session_id)?)
+}
+
 /// Keyboard and mouse input for an RDP session.
 #[tauri::command]
 pub fn rdp_input(

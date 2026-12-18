@@ -41,7 +41,8 @@ tauri-plugin-opener = "2"
 # rdpdr (Phase 7): device redirection, used only for the smart-card device (our PC/SC
 # backend in rdp/scard.rs). rdpsnd: servers only talk RDPDR when RDPSND is also
 # advertised (MS-RDPEFS Appendix A<1>); it runs with the no-op audio backend.
-ironrdp = { version = "0.18", default-features = false, features = ["core", "pdu", "connector", "session", "graphics", "input", "svc", "dvc", "displaycontrol", "rdpdr", "rdpsnd"] }
+# cliprdr (0.3.0): the clipboard channel, for connections with "Share clipboard" on.
+ironrdp = { version = "0.18", default-features = false, features = ["core", "pdu", "connector", "session", "graphics", "input", "svc", "dvc", "displaycontrol", "rdpdr", "rdpsnd", "cliprdr"] }
 # Async framing over a tokio stream (reqwest/Kerberos network client off).
 ironrdp-tokio = { version = "0.13", default-features = false }
 # TLS to the RDP server, on the aws-lc-rs backend russh already uses.
@@ -64,6 +65,12 @@ cryptoki = "0.12"
 # PC/SC for RDP smart-card redirection: links WinSCard (Windows), PCSC.framework
 # (macOS) or libpcsclite (Linux, needs libpcsclite-dev to build).
 pcsc = "2.9"
+# Shared clipboard (0.3.0): the OS clipboard for RDP/VNC connections that opt in, read and
+# written in the backend so clipboard text never passes through the frontend. Default
+# features (image support, which pulls in the image crate) off: text only. Pulls in
+# clipboard-win (Windows), x11rb (Linux: X11, and XWayland under Wayland) and the objc2
+# AppKit bindings Tauri already uses (macOS).
+arboard = { version = "3.7", default-features = false }
 
 [lints.rust]
 unsafe_code = "forbid"

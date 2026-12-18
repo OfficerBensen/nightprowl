@@ -114,6 +114,7 @@ Show the negotiated algorithms in the session tab's info panel.
 
 \- Modules: db/, secrets/, ssh/, sftp/, session/, rdp/, vnc/, smartcard/, commands/.
 - Smart cards (smartcard/): the PKCS#11 module path is an app setting (db/settings.rs, app_settings table), set only from the Smart cards dialog and never imported, because loading a module runs its code; empty means auto-detect OpenSC/ActivClient. The PIN is used once for C_Login and zeroized; the logged-in PKCS#11 session is the "card session". A watcher thread closes it when the card is removed, and lock_smart_cards (the app lock) logs out of all cards.
+- Shared clipboard (clipboard.rs, arboard; rdp/clipboard.rs over CLIPRDR; ServerCutText/ClientCutText in vnc/): text only, per connection (shared_clipboard, off by default, turned off on import). The backend reads and writes the OS clipboard itself; clipboard text never reaches the frontend or the logs, and copies it keeps are zeroized. Remote to local whenever the server announces a copy; local to remote only when the desktop gets focus (desktop_clipboard_sync).
 - RDP smart-card connections use TLS only (no NLA): the reader is redirected over RDPDR through our PC/SC backend (rdp/scard.rs), and the user enters the PIN on the server's sign-in screen; APDUs are never logged. RDPDR needs the RDPSND channel too (a no-op backend). Linux builds need libpcsclite-dev.
 
 
@@ -155,7 +156,7 @@ Show the negotiated algorithms in the session tab's info panel.
 
 All of these are planned for 0.3.0. Tick each one off here when it lands.
 
-\- \[ ] Shared clipboard for RDP and VNC, opt-in per connection (clipboard contents can hold secrets; never log them)
+\- \[x] Shared clipboard for RDP and VNC, opt-in per connection (clipboard contents can hold secrets; never log them)
 
 \- \[ ] Full screen for pop-out desktop windows (F11 and a button)
 

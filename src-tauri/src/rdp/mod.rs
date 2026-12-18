@@ -7,7 +7,11 @@
 //! Active session: server PDUs are decoded into an RGBA framebuffer; damaged regions are
 //! batched and sent to the frontend at most every `FLUSH_INTERVAL` over the session's frame
 //! channel (frames.rs). Input and resizes arrive as `RdpCmd`s from Tauri commands.
+//!
+//! Shared clipboard: only with the connection's "Share clipboard", over the CLIPRDR
+//! channel (clipboard.rs); without it the channel is not offered to the server.
 
+mod clipboard;
 pub mod frames;
 pub mod input;
 #[cfg(test)]
@@ -17,6 +21,7 @@ mod scard;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ironrdp::cliprdr::CliprdrClient;
 use ironrdp::connector::connection_activation::ConnectionActivationState;
 use ironrdp::connector::sspi::generator::NetworkRequest;
 use ironrdp::connector::{
@@ -83,6 +88,8 @@ pub enum RdpCmd {
         frames: FrameSink,
         reply: oneshot::Sender<RdpInfo>,
     },
+    /// The desktop got focus: offer the local clipboard to the server if it changed.
+    ClipboardSync,
     Close,
 }
 
@@ -112,6 +119,8 @@ pub struct RdpInfo {
     pub certificate_trust: &'static str,
     /// The local smart-card reader is redirected to the server.
     pub smart_card: bool,
+    /// The clipboard is shared with the server.
+    pub clipboard: bool,
     pub width: u16,
     pub height: u16,
 }
@@ -124,6 +133,8 @@ struct Connected {
     info: RdpInfo,
     /// Set when the smart-card reader is redirected: signalled when a card call completes.
     scard_wake: Option<Arc<Notify>>,
+    /// Set when the clipboard is shared: events from the CLIPRDR channel.
+    clip_events: Option<mpsc::UnboundedReceiver<clipboard::ClipEvent>>,
 }
 
 /// CredSSP only needs the network for Kerberos KDC requests. They are not supported,
@@ -340,6 +351,12 @@ async fn connect(
                     .with_smartcard(scard::DEVICE_ID),
             );
     }
+    let mut clip_events = None;
+    if conn.shared_clipboard {
+        let (backend, events) = clipboard::Backend::new();
+        clip_events = Some(events);
+        connector = connector.with_static_channel(CliprdrClient::new(Box::new(backend)));
+    }
     let mut framed = TokioFramed::new(tcp);
 
     let (tls, cert, should_upgrade) = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
@@ -393,6 +410,7 @@ async fn connect(
         certificate_subject: cert.subject.clone(),
         certificate_trust: trust,
         smart_card,
+        clipboard: clip_events.is_some(),
         width: result.desktop_size.width,
         height: result.desktop_size.height,
     };
@@ -401,6 +419,7 @@ async fn connect(
         framed,
         info,
         scard_wake,
+        clip_events,
     })
 }
 
@@ -448,6 +467,7 @@ pub async fn run(
         framed,
         info,
         scard_wake,
+        clip_events,
     } = connected;
     tracing::info!(
         session = %id,
@@ -456,6 +476,7 @@ pub async fn run(
         cipher = %info.tls_cipher_suite,
         trust = info.certificate_trust,
         smart_card = info.smart_card,
+        clipboard = info.clipboard,
         width = info.width,
         height = info.height,
         "rdp connected"
@@ -466,7 +487,16 @@ pub async fn run(
         vnc: None,
     });
 
-    let outcome = active_session(result, framed, &info, frames, &mut rx, scard_wake).await;
+    let outcome = active_session(
+        result,
+        framed,
+        &info,
+        frames,
+        &mut rx,
+        scard_wake,
+        clip_events,
+    )
+    .await;
     match outcome {
         Ok(reason) => {
             tracing::info!(session = %id, ?reason, "rdp disconnected");
@@ -501,10 +531,14 @@ async fn active_session(
     frames: FrameSink,
     rx: &mut mpsc::UnboundedReceiver<RdpCmd>,
     scard_wake: Option<Arc<Notify>>,
+    clip_events: Option<mpsc::UnboundedReceiver<clipboard::ClipEvent>>,
 ) -> Result<EndReason, SessionError> {
     let frames = SharedFrames::new(frames);
     let has_scard = scard_wake.is_some();
     let scard_wake = scard_wake.unwrap_or_default();
+    let has_clip = clip_events.is_some();
+    let mut clip_events = clip_events.unwrap_or_else(|| mpsc::unbounded_channel().1);
+    let mut clip = clipboard::Clipboard::default();
     let mut image = DecodedImage::new(
         PixelFormat::RgbA32,
         result.desktop_size.width,
@@ -628,6 +662,11 @@ async fn active_session(
                     write(&mut writer, &frame).await?;
                 }
             }
+            Some(event) = clip_events.recv(), if has_clip => {
+                if let Some(frame) = clip.handle(&mut stage, event).await? {
+                    write(&mut writer, &frame).await?;
+                }
+            }
             _ = flush.tick(), if !dirty.is_empty() => {
                 if let Some(msg) = dirty.take_message(&image)
                     && !frames.send(msg)
@@ -677,6 +716,11 @@ async fn active_session(
                             frames.send(msg);
                         }
                         let _ = reply.send(info.clone());
+                    }
+                }
+                Some(RdpCmd::ClipboardSync) => {
+                    if has_clip && let Some(frame) = clip.sync(&mut stage).await? {
+                        write(&mut writer, &frame).await?;
                     }
                 }
                 Some(RdpCmd::Close) | None => {

@@ -62,10 +62,26 @@ function toInput(c: Connection | null, folderId: string | null): ConnectionInput
       notes: "",
       cryptoProfile: "modern",
       x11Forwarding: false,
+      sharedClipboard: false,
     };
   }
-  const { name, protocol, host, port, username, authMethod, keyPath, folderId: f, tags, notes, cryptoProfile, x11Forwarding } = c;
-  return { name, protocol, host, port, username, authMethod, keyPath, folderId: f, tags, notes, cryptoProfile, x11Forwarding };
+  const { name, protocol, host, port, username, authMethod, keyPath, folderId: f, tags, notes, cryptoProfile } = c;
+  const { x11Forwarding, sharedClipboard } = c;
+  return {
+    name,
+    protocol,
+    host,
+    port,
+    username,
+    authMethod,
+    keyPath,
+    folderId: f,
+    tags,
+    notes,
+    cryptoProfile,
+    x11Forwarding,
+    sharedClipboard,
+  };
 }
 
 const isSsh = (p: Protocol) => p === "ssh" || p === "sftp";
@@ -87,6 +103,7 @@ function isDirty(
   const base = toInput(saved, null);
   const fields: (keyof ConnectionInput)[] = [
     "name", "protocol", "host", "port", "username", "authMethod", "folderId", "notes", "cryptoProfile", "x11Forwarding",
+    "sharedClipboard",
   ];
   if (fields.some((k) => form[k] !== base[k])) return true;
   if (form.authMethod === "key" && (form.keyPath ?? "") !== (base.keyPath ?? "")) return true;
@@ -432,6 +449,31 @@ export function ConnectionEditor(props: Props) {
           <p className="warning span-2" role="alert">
             Programs on the server can see your other windows on this X display and read what you type into them. Turn
             this on only for servers you trust.
+          </p>
+        )}
+
+        {(form.protocol === "rdp" || form.protocol === "vnc") && (
+          <label className="check span-2">
+            <input
+              type="checkbox"
+              checked={form.sharedClipboard}
+              onChange={(e) => set("sharedClipboard", e.target.checked)}
+            />
+            <span>
+              Share clipboard (text)
+              <span className="hint check-hint">
+                Text copied on the remote desktop is put on this computer's clipboard. Text copied here is offered to the
+                remote desktop when you connect and whenever you click into it.{" "}
+                {form.protocol === "vnc" && "VNC carries only Latin-1 text; other characters arrive as \"?\"."}
+              </span>
+            </span>
+          </label>
+        )}
+
+        {(form.protocol === "rdp" || form.protocol === "vnc") && form.sharedClipboard && (
+          <p className="warning span-2" role="alert">
+            The server can read whatever you copy on this computer while the desktop has focus, passwords included, and
+            can change your clipboard. Turn this on only for servers you trust.
           </p>
         )}
 

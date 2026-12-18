@@ -49,6 +49,9 @@ pub struct ImportSummary {
     /// Imported connections that had X11 forwarding on; it is turned off on import, so
     /// a file cannot open the local display to a server the user has not chosen.
     pub x11_disabled: usize,
+    /// Imported connections that had the shared clipboard on; it is turned off on import,
+    /// so a file cannot hand the local clipboard to a server the user has not chosen.
+    pub clipboard_disabled: usize,
 }
 
 pub fn export(conn: &SqliteConn) -> AppResult<ExportFile> {
@@ -145,11 +148,15 @@ pub fn import(conn: &SqliteConn, file: ExportFile) -> AppResult<ImportSummary> {
     let mut count = 0;
     let mut legacy = 0;
     let mut x11_disabled = 0;
+    let mut clipboard_disabled = 0;
     for c in file.connections {
         let mut input = c;
         input.folder_id = input.folder_id.and_then(|f| id_map.get(&f).cloned());
         if std::mem::take(&mut input.x11_forwarding) {
             x11_disabled += 1;
+        }
+        if std::mem::take(&mut input.shared_clipboard) {
+            clipboard_disabled += 1;
         }
         let name = input.name.clone();
         let saved = repo::insert_connection(conn, &new_id(), input, None)
@@ -165,6 +172,7 @@ pub fn import(conn: &SqliteConn, file: ExportFile) -> AppResult<ImportSummary> {
         connections: count,
         legacy,
         x11_disabled,
+        clipboard_disabled,
     })
 }
 
@@ -222,6 +230,7 @@ mod tests {
                 connections: 1,
                 legacy: 0,
                 x11_disabled: 0,
+                clipboard_disabled: 0,
             }
         );
 
@@ -298,6 +307,25 @@ mod tests {
                 .unwrap()
                 .iter()
                 .all(|c| !c.x11_forwarding)
+        );
+    }
+
+    #[test]
+    fn shared_clipboard_is_turned_off_on_import() {
+        let json = r#"{"format":"nightprowl-connections","version":1,"exportedAt":0,"folders":[],
+            "connections":[
+              {"name":"r","protocol":"rdp","host":"h","port":3389,"authMethod":"password","sharedClipboard":true},
+              {"name":"v","protocol":"vnc","host":"h","port":5900,"authMethod":"password","sharedClipboard":true},
+              {"name":"s","protocol":"ssh","host":"h","port":22,"authMethod":"agent"}]}"#;
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.lock().unwrap();
+        let s = import(&conn, parse(json).unwrap()).unwrap();
+        assert_eq!((s.connections, s.clipboard_disabled), (3, 2));
+        assert!(
+            repo::list_connections(&conn)
+                .unwrap()
+                .iter()
+                .all(|c| !c.shared_clipboard)
         );
     }
 }

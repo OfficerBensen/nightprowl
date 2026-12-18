@@ -52,6 +52,8 @@ export interface Connection {
   cryptoProfile: CryptoProfile;
   /** SSH only: forward X11 to the local X server. */
   x11Forwarding: boolean;
+  /** RDP and VNC only: share the clipboard (text) with the remote desktop. */
+  sharedClipboard: boolean;
   hasSecret: boolean;
   createdAt: number;
   updatedAt: number;
@@ -70,6 +72,7 @@ export interface ConnectionInput {
   notes: string;
   cryptoProfile: CryptoProfile;
   x11Forwarding: boolean;
+  sharedClipboard: boolean;
 }
 
 export type SecretUpdate =
@@ -84,6 +87,8 @@ export interface ImportSummary {
   legacy: number;
   /** Connections that had X11 forwarding on; it is turned off on import. */
   x11Disabled: number;
+  /** Connections that had the shared clipboard on; it is turned off on import. */
+  clipboardDisabled: number;
 }
 
 export const DEFAULT_PORTS: Record<Protocol, number> = { ssh: 22, sftp: 22, rdp: 3389, vnc: 5900 };
@@ -143,6 +148,8 @@ export interface RdpInfo {
   height: number;
   /** The local smart-card readers are redirected to the server. */
   smartCard: boolean;
+  /** The clipboard is shared with the server. */
+  clipboard: boolean;
 }
 
 /** Mirrors `smartcard::TokenStatus`. */
@@ -178,6 +185,8 @@ export interface VncInfo {
   certificateSubject: string | null;
   certificateTrust: "system" | "pinned" | null;
   desktopName: string;
+  /** The clipboard is shared with the server. */
+  clipboard: boolean;
   width: number;
   height: number;
 }
@@ -351,6 +360,9 @@ export const ipc = {
     invoke<{ rdp: RdpInfo | null; vnc: VncInfo | null }>("attach_desktop", { sessionId, frames }),
   vncResize: (sessionId: string, width: number, height: number) =>
     invoke<null>("vnc_resize", { sessionId, width, height }),
+  /** The desktop got focus: if the connection shares its clipboard, the backend offers the local
+   * clipboard's text to the server (the text never comes through here). */
+  desktopClipboardSync: (sessionId: string) => invoke<null>("desktop_clipboard_sync", { sessionId }),
   sessionInput: (sessionId: string, data: string) => invoke<null>("session_input", { sessionId, data }),
   sessionResize: (sessionId: string, cols: number, rows: number) =>
     invoke<null>("session_resize", { sessionId, cols, rows }),

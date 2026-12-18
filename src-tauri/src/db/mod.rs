@@ -25,6 +25,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0004_tls_certificates.sql"),
     include_str!("../../migrations/0005_app_settings.sql"),
     include_str!("../../migrations/0006_x11_forwarding.sql"),
+    include_str!("../../migrations/0007_shared_clipboard.sql"),
 ];
 
 pub struct Db {

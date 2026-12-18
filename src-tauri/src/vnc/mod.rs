@@ -14,6 +14,11 @@
 //! sends damaged regions over the frame channel (rdp/frames.rs format) after each
 //! framebuffer update. The session task requests the next update at most every
 //! `FRAME_INTERVAL` and turns input and resizes into client messages.
+//!
+//! Shared clipboard (only with the connection's "Share clipboard"; see crate::clipboard):
+//! ServerCutText goes to the local clipboard, and the local clipboard is sent as
+//! ClientCutText when the frontend asks for a sync. Without it, ServerCutText is skipped
+//! unread. Text is Latin-1, as in RFB 3.8.
 
 mod auth;
 mod decode;
@@ -33,6 +38,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::clipboard::{self, LastText};
 use crate::db::Db;
 use crate::db::models::{AuthMethod, Connection, CryptoProfile};
 use crate::db::tls_certs::Service;
@@ -75,6 +81,8 @@ pub enum VncCmd {
         frames: FrameSink,
         reply: oneshot::Sender<VncInfo>,
     },
+    /// The desktop got focus: offer the local clipboard to the server if it changed.
+    ClipboardSync,
     Close,
 }
 
@@ -104,6 +112,8 @@ pub struct VncInfo {
     /// "system" or "pinned", as for RDP.
     pub certificate_trust: Option<&'static str>,
     pub desktop_name: String,
+    /// The clipboard is shared with the server.
+    pub clipboard: bool,
     pub width: u16,
     pub height: u16,
 }
@@ -267,6 +277,7 @@ async fn attempt(ctx: &Ctx<'_>, skip_vencrypt: bool) -> Result<Option<Connected>
         certificate_subject: cert.as_ref().map(|c| c.subject.clone()),
         certificate_trust: trust,
         desktop_name: init.name.clone(),
+        clipboard: conn.shared_clipboard,
         width: init.width,
         height: init.height,
     };
@@ -327,6 +338,7 @@ pub async fn run(
         rfb = info.rfb_version,
         tls = ?info.tls_version,
         trust = ?info.certificate_trust,
+        clipboard = info.clipboard,
         width = info.width,
         height = info.height,
         "vnc connected"
@@ -374,6 +386,8 @@ enum ReaderEvent {
     },
     /// The server supports SetDesktopSize; its first screen.
     Screen(Screen),
+    /// The server's clipboard changed (only with a shared clipboard).
+    Clipboard(Zeroizing<String>),
 }
 
 async fn active_session(
@@ -392,6 +406,7 @@ async fn active_session(
         Framebuffer::new(init.width, init.height),
         Arc::clone(&frames),
         ev_tx,
+        info.clipboard,
     ));
     let result = async {
         let mut size = (init.width, init.height);
@@ -401,6 +416,7 @@ async fn active_session(
         let mut last_request = Instant::now();
         let mut next_request: Option<Instant> = None;
         let mut full_update = false;
+        let mut last_clipboard = LastText::default();
         loop {
             tokio::select! {
                 ended = &mut reader => {
@@ -423,6 +439,11 @@ async fn active_session(
                         if first && let Some((w, h)) = wanted.take() && (w, h) != size {
                             rfb::send(&mut writer, &rfb::set_desktop_size(w, h, s)).await?;
                         }
+                    }
+                    ReaderEvent::Clipboard(text) => {
+                        let text = clipboard::to_local_newlines(&text);
+                        last_clipboard.set(text.clone());
+                        clipboard::write_text(text).await;
                     }
                 },
                 () = tokio::time::sleep_until(next_request.unwrap_or_else(Instant::now)), if next_request.is_some() => {
@@ -459,6 +480,14 @@ async fn active_session(
                             let _ = reply.send(info.clone());
                         }
                     }
+                    Some(VncCmd::ClipboardSync) => {
+                        if info.clipboard
+                            && let Some(text) = clipboard::read_text().await
+                            && let Some(new) = last_clipboard.take_if_new(text)
+                        {
+                            rfb::send(&mut writer, &rfb::client_cut_text(new)).await?;
+                        }
+                    }
                     Some(VncCmd::Close) | None => return Ok(EndReason::User),
                 },
             }
@@ -475,6 +504,7 @@ async fn read_loop(
     mut fb: Framebuffer,
     frames: Arc<SharedFrames>,
     events: mpsc::UnboundedSender<ReaderEvent>,
+    clipboard: bool,
 ) -> Result<EndReason, SessionError> {
     let mut wire = Wire {
         inner: BufReader::with_capacity(256 * 1024, read_half),
@@ -515,11 +545,16 @@ async fn read_loop(
             }
             2 => {} // Bell
             3 => {
-                // ServerCutText: the remote clipboard is not shared (yet); skip it
-                // without buffering it.
+                // ServerCutText. Unless the clipboard is shared (and the text is not too
+                // long), it is skipped without being buffered.
                 wire.skip(3).await?;
                 let len = usize::try_from(wire.u32().await?).unwrap_or(usize::MAX);
-                wire.skip(len).await?;
+                if clipboard && len > 0 && len <= clipboard::MAX_TEXT_BYTES {
+                    let bytes = Zeroizing::new(wire.bytes(len).await?);
+                    let _ = events.send(ReaderEvent::Clipboard(rfb::latin1_text(&bytes)));
+                } else {
+                    wire.skip(len).await?;
+                }
             }
             other => return Err(protocol(format!("unknown server message type {other}"))),
         }
@@ -660,7 +695,13 @@ mod tests {
         });
         let (tx, mut rx) = mpsc::unbounded_channel();
         let frames = Arc::new(SharedFrames::new(frames));
-        let reader = tokio::spawn(read_loop(read_half, Framebuffer::new(4, 2), frames, tx));
+        let reader = tokio::spawn(read_loop(
+            read_half,
+            Framebuffer::new(4, 2),
+            frames,
+            tx,
+            false,
+        ));
 
         use tokio::io::AsyncWriteExt;
         // FramebufferUpdate with 2 rects: raw 1x1 at (1,1), and a desktop resize to 2x2.
@@ -691,6 +732,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reader_passes_on_the_server_clipboard_only_when_shared() {
+        for shared in [false, true] {
+            let (client, mut server) = tokio::io::duplex(1024);
+            let stream: BoxStream = Box::new(client);
+            let (read_half, _write_half) = tokio::io::split(stream);
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let reader = tokio::spawn(read_loop(
+                read_half,
+                Framebuffer::new(4, 2),
+                Arc::new(SharedFrames::new(Box::new(|_| true))),
+                tx,
+                shared,
+            ));
+            use tokio::io::AsyncWriteExt;
+            server
+                .write_all(&[3, 0, 0, 0, 0, 0, 0, 3, b'a', 0xE9, b'c'])
+                .await
+                .unwrap();
+            drop(server);
+            assert!(matches!(reader.await.unwrap(), Ok(EndReason::Server)));
+            let text = match rx.recv().await {
+                Some(ReaderEvent::Clipboard(text)) => Some(text.to_string()),
+                _ => None,
+            };
+            assert_eq!(text.as_deref(), shared.then_some("aéc"));
+        }
+    }
+
+    #[tokio::test]
     async fn reader_rejects_rects_outside_the_desktop() {
         let (client, mut server) = tokio::io::duplex(1024);
         let stream: BoxStream = Box::new(client);
@@ -701,6 +771,7 @@ mod tests {
             Framebuffer::new(4, 2),
             Arc::new(SharedFrames::new(Box::new(|_| true))),
             tx,
+            false,
         ));
         use tokio::io::AsyncWriteExt;
         let mut m = vec![0, 0, 0, 1];

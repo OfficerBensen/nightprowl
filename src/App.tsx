@@ -158,8 +158,12 @@ export default function App() {
         summary.x11Disabled > 0
           ? ` X11 forwarding was turned off for ${summary.x11Disabled}; turn it back on per connection if you trust the server.`
           : "";
+      const clipboard =
+        summary.clipboardDisabled > 0
+          ? ` Clipboard sharing was turned off for ${summary.clipboardDisabled}; turn it back on per connection if you trust the server.`
+          : "";
       setStatus({
-        text: `Imported ${summary.connections} connection(s) and ${summary.folders} folder(s). Passwords are not included in exports; add them per connection.${legacy}${x11}`,
+        text: `Imported ${summary.connections} connection(s) and ${summary.folders} folder(s). Passwords are not included in exports; add them per connection.${legacy}${x11}${clipboard}`,
         error: false,
       });
     } catch (e) {

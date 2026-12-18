@@ -140,6 +140,15 @@ export function DesktopTab({
     }
   }, []);
 
+  /** Has the backend offer the local clipboard's text to the server, if the connection shares
+   * it and it changed. Called whenever the desktop gets focus, so text copied in another
+   * window is there when the user comes back. */
+  const syncClipboard = useCallback(() => {
+    const s = sessionRef.current;
+    if (!s || !connectedRef.current || !connRef.current.sharedClipboard) return;
+    void ipc.desktopClipboardSync(s.id).catch(() => undefined);
+  }, []);
+
   const applyStatus = useCallback((s: SessionStatus) => {
     setStatus(s);
     onStateRef.current(s.state);
@@ -150,12 +159,13 @@ export function DesktopTab({
     if (s.state === "connected") {
       setInfo({ rdp: s.rdp, vnc: s.vnc });
       canvasRef.current?.focus();
+      syncClipboard();
     } else if (s.state === "error") {
       if (s.error.kind === "secret_required") setSecretPrompt(null);
       else if (s.error.kind === "auth_failed" && connRef.current.authMethod === "password")
         setSecretPrompt(`The server rejected the sign-in for "${connRef.current.username}". Check the password and try again.`);
     }
-  }, []);
+  }, [syncClipboard]);
 
   const drawMessage = useCallback((buf: ArrayBuffer) => {
     const canvas = canvasRef.current;
@@ -503,6 +513,14 @@ export function DesktopTab({
             Smart card
           </span>
         )}
+        {(info?.rdp?.clipboard || info?.vnc?.clipboard) && (
+          <span
+            className="badge"
+            title="Text copied on the remote desktop goes to your clipboard; your clipboard is offered to it whenever you click into the desktop"
+          >
+            Clipboard shared
+          </span>
+        )}
         {info?.vnc && !info.vnc.encrypted && (
           <span
             className="badge badge-warn"
@@ -577,6 +595,7 @@ export function DesktopTab({
             onWheel={onWheel}
             onKeyDown={(e) => onKey(e, true)}
             onKeyUp={(e) => onKey(e, false)}
+            onFocus={syncClipboard}
             onBlur={() => send([{ type: "releaseAll" }])}
             onContextMenu={(e) => e.preventDefault()}
           />
@@ -688,6 +707,8 @@ function InfoPanel({
           <dd>Local readers redirected</dd>
         </>
       )}
+      <dt>Clipboard</dt>
+      <dd>{rdp?.clipboard || vnc?.clipboard ? `Shared (text${vnc ? ", Latin-1" : ""})` : "Not shared"}</dd>
       <dt>Desktop</dt>
       <dd>{desktop ? `${desktop.width} × ${desktop.height}` : "—"}</dd>
     </dl>

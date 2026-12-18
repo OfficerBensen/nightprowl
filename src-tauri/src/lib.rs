@@ -1,6 +1,7 @@
 //! Nightprowl backend. The Rust side owns all network I/O; the frontend talks to it
 //! only through the Tauri commands registered here.
 
+mod clipboard;
 mod commands;
 mod db;
 mod error;
@@ -90,6 +91,7 @@ pub fn run() {
             session_cmd::open_vnc_session,
             session_cmd::vnc_input,
             session_cmd::vnc_resize,
+            session_cmd::desktop_clipboard_sync,
             session_cmd::attach_desktop,
             session_cmd::open_desktop_window,
             session_cmd::return_desktop_to_tab,

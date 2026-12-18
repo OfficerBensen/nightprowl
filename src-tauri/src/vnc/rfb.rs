@@ -429,6 +429,26 @@ pub fn key_event(down: bool, keysym: u32) -> [u8; 8] {
     [4, u8::from(down), 0, 0, k0, k1, k2, k3]
 }
 
+/// ClientCutText: the local clipboard for the server. RFB clipboard text is Latin-1 with
+/// LF line ends; other characters become '?'.
+pub fn client_cut_text(text: &str) -> Zeroizing<Vec<u8>> {
+    let text = Zeroizing::new(text.replace("\r\n", "\n"));
+    let mut m = Zeroizing::new(Vec::with_capacity(8 + text.len()));
+    m.extend_from_slice(&[6, 0, 0, 0, 0, 0, 0, 0]);
+    m.extend(
+        text.chars()
+            .map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?')),
+    );
+    let len = u32::try_from(m.len() - 8).unwrap_or(u32::MAX).to_be_bytes();
+    m[4..8].copy_from_slice(&len);
+    m
+}
+
+/// ServerCutText's Latin-1 text.
+pub fn latin1_text(bytes: &[u8]) -> Zeroizing<String> {
+    Zeroizing::new(bytes.iter().map(|&b| char::from(b)).collect())
+}
+
 pub fn pointer_event(buttons: u8, x: u16, y: u16) -> [u8; 6] {
     let [x0, x1] = x.to_be_bytes();
     let [y0, y1] = y.to_be_bytes();
@@ -459,6 +479,15 @@ pub fn set_desktop_size(width: u16, height: u16, screen: Screen) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cut_text_is_latin1_with_lf() {
+        assert_eq!(
+            client_cut_text("é\r\n€").as_slice(),
+            &[6, 0, 0, 0, 0, 0, 0, 3, 0xE9, b'\n', b'?']
+        );
+        assert_eq!(latin1_text(&[b'a', 0xE9]).as_str(), "aé");
+    }
 
     #[test]
     fn versions() {

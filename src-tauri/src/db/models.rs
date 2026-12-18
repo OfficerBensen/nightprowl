@@ -115,6 +115,8 @@ pub struct Connection {
     pub crypto_profile: CryptoProfile,
     /// SSH only: forward X11 to the local X server (see ssh/x11.rs).
     pub x11_forwarding: bool,
+    /// RDP and VNC only: share the clipboard (text) with the remote desktop.
+    pub shared_clipboard: bool,
     pub has_secret: bool,
     pub created_at: i64,
     pub updated_at: i64,
@@ -143,6 +145,8 @@ pub struct ConnectionInput {
     pub crypto_profile: CryptoProfile,
     #[serde(default)]
     pub x11_forwarding: bool,
+    #[serde(default)]
+    pub shared_clipboard: bool,
 }
 
 fn default_profile() -> CryptoProfile {
@@ -164,6 +168,7 @@ impl From<&Connection> for ConnectionInput {
             notes: c.notes.clone(),
             crypto_profile: c.crypto_profile,
             x11_forwarding: c.x11_forwarding,
+            shared_clipboard: c.shared_clipboard,
         }
     }
 }
@@ -291,6 +296,8 @@ impl ConnectionInput {
         };
         // X11 forwarding needs an SSH terminal.
         self.x11_forwarding &= self.protocol == Protocol::Ssh;
+        // The clipboard is shared with remote desktops only.
+        self.shared_clipboard &= matches!(self.protocol, Protocol::Rdp | Protocol::Vnc);
 
         Ok(self)
     }
@@ -314,6 +321,7 @@ pub(crate) mod tests {
             notes: String::new(),
             crypto_profile: CryptoProfile::Modern,
             x11_forwarding: false,
+            shared_clipboard: false,
         }
     }
 
@@ -368,6 +376,22 @@ pub(crate) mod tests {
             i.protocol = p;
             i.auth_method = AuthMethod::Password;
             assert!(!i.normalize().unwrap().x11_forwarding, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn shared_clipboard_only_for_desktops() {
+        let mut input = ssh_input();
+        input.shared_clipboard = true;
+        for (p, kept) in [
+            (Protocol::Ssh, false),
+            (Protocol::Sftp, false),
+            (Protocol::Rdp, true),
+            (Protocol::Vnc, true),
+        ] {
+            let mut i = input.clone();
+            i.protocol = p;
+            assert_eq!(i.normalize().unwrap().shared_clipboard, kept, "{p:?}");
         }
     }
 

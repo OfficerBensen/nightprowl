@@ -303,6 +303,27 @@ impl SessionManager {
         }
     }
 
+    /// The desktop got focus: an RDP or VNC session offers the local clipboard to the
+    /// server if it changed (only when the connection shares its clipboard).
+    pub fn desktop_clipboard_sync(&self, id: Uuid) -> AppResult<()> {
+        let map = self.sessions.lock().map_err(|_| lock_err())?;
+        let entry = map
+            .get(&id)
+            .ok_or_else(|| AppError::NotFound(format!("session {id}")))?;
+        let sent = match &entry.control {
+            Control::Rdp { tx } => tx.send(RdpCmd::ClipboardSync).is_ok(),
+            Control::Vnc { tx } => tx.send(VncCmd::ClipboardSync).is_ok(),
+            Control::Ssh { .. } => {
+                return Err(AppError::InvalidInput("not a desktop session".into()));
+            }
+        };
+        if sent {
+            Ok(())
+        } else {
+            Err(AppError::NotFound(format!("session {id} has ended")))
+        }
+    }
+
     pub fn vnc_resize(&self, id: Uuid, width: u32, height: u32) -> AppResult<()> {
         let (width, height) = vnc::clamp_desktop_size(width, height);
         self.vnc_send(id, VncCmd::Resize { width, height })

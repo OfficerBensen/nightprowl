@@ -25,6 +25,7 @@
     "allow-open-vnc-session",
     "allow-vnc-input",
     "allow-vnc-resize",
+    "allow-desktop-clipboard-sync",
     "allow-open-desktop-window",
     "allow-attach-desktop",
     "allow-session-input",
