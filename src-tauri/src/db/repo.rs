@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use rusqlite::{Connection as SqliteConn, OptionalExtension, Row, params};
 
 use super::models::{
-    AuthMethod, Connection, ConnectionInput, CryptoProfile, Folder, FolderInput, Protocol,
-    normalize_name,
+    AuthMethod, Connection, ConnectionInput, CryptoProfile, DesktopScaling, Folder, FolderInput,
+    Protocol, normalize_name,
 };
 use super::{new_id, now};
 use crate::error::{AppError, AppResult};
@@ -109,12 +109,14 @@ pub fn delete_folder(conn: &SqliteConn, id: &str) -> AppResult<()> {
 // ---------- connections ----------
 
 const CONNECTION_COLUMNS: &str = "id, name, protocol, host, port, username, auth_method, \
-     key_path, folder_id, notes, crypto_profile, x11_forwarding, shared_clipboard, secret_ref, created_at, updated_at";
+     key_path, folder_id, notes, crypto_profile, x11_forwarding, shared_clipboard, desktop_scaling, secret_ref, \
+     created_at, updated_at";
 
 fn connection_from_row(row: &Row<'_>) -> rusqlite::Result<(Connection, Option<String>)> {
     let protocol: String = row.get("protocol")?;
     let auth: String = row.get("auth_method")?;
     let profile: String = row.get("crypto_profile")?;
+    let scaling: String = row.get("desktop_scaling")?;
     let secret_ref: Option<String> = row.get("secret_ref")?;
     let to_sql_err = |e: AppError| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
@@ -135,6 +137,7 @@ fn connection_from_row(row: &Row<'_>) -> rusqlite::Result<(Connection, Option<St
             crypto_profile: CryptoProfile::parse(&profile).map_err(to_sql_err)?,
             x11_forwarding: row.get("x11_forwarding")?,
             shared_clipboard: row.get("shared_clipboard")?,
+            desktop_scaling: DesktopScaling::parse(&scaling).map_err(to_sql_err)?,
             has_secret: secret_ref.is_some(),
             created_at: row.get("created_at")?,
             updated_at: row.get("updated_at")?,
@@ -228,7 +231,7 @@ pub fn insert_connection(
     conn.execute(
         &format!(
             "INSERT INTO connections ({CONNECTION_COLUMNS}) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16)"
         ),
         params![
             id,
@@ -244,6 +247,7 @@ pub fn insert_connection(
             input.crypto_profile.as_str(),
             input.x11_forwarding,
             input.shared_clipboard,
+            input.desktop_scaling.as_str(),
             secret_ref,
             ts,
         ],
@@ -263,7 +267,8 @@ pub fn update_connection(
     let changed = conn.execute(
         "UPDATE connections SET name = ?2, protocol = ?3, host = ?4, port = ?5, username = ?6, \
          auth_method = ?7, key_path = ?8, folder_id = ?9, notes = ?10, crypto_profile = ?11, \
-         x11_forwarding = ?12, shared_clipboard = ?13, secret_ref = ?14, updated_at = ?15 WHERE id = ?1",
+         x11_forwarding = ?12, shared_clipboard = ?13, desktop_scaling = ?14, secret_ref = ?15, \
+         updated_at = ?16 WHERE id = ?1",
         params![
             id,
             input.name,
@@ -278,6 +283,7 @@ pub fn update_connection(
             input.crypto_profile.as_str(),
             input.x11_forwarding,
             input.shared_clipboard,
+            input.desktop_scaling.as_str(),
             secret_ref,
             now(),
         ],

@@ -86,6 +86,7 @@ pub(crate) fn connection(profile: CryptoProfile) -> Connection {
         crypto_profile: profile,
         x11_forwarding: false,
         shared_clipboard: false,
+        desktop_scaling: crate::db::models::DesktopScaling::Fit,
         has_secret: true,
         created_at: 0,
         updated_at: 0,

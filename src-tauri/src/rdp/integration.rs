@@ -37,6 +37,7 @@ fn connection() -> Connection {
         crypto_profile: CryptoProfile::Modern,
         x11_forwarding: false,
         shared_clipboard: false,
+        desktop_scaling: crate::db::models::DesktopScaling::Fit,
         has_secret: true,
         created_at: 0,
         updated_at: 0,

@@ -54,6 +54,8 @@ export interface Connection {
   x11Forwarding: boolean;
   /** RDP and VNC only: share the clipboard (text) with the remote desktop. */
   sharedClipboard: boolean;
+  /** RDP and VNC only: how the desktop is shown when it opens. */
+  desktopScaling: DesktopScaling;
   hasSecret: boolean;
   createdAt: number;
   updatedAt: number;
@@ -73,7 +75,11 @@ export interface ConnectionInput {
   cryptoProfile: CryptoProfile;
   x11Forwarding: boolean;
   sharedClipboard: boolean;
+  desktopScaling: DesktopScaling;
 }
+
+/** "fit": scaled to the window, and the server asked to match its size; "actual": 1:1 with scrollbars. */
+export type DesktopScaling = "fit" | "actual";
 
 export type SecretUpdate =
   | { action: "keep" }

@@ -160,7 +160,7 @@ All of these are planned for 0.3.0. Tick each one off here when it lands.
 
 \- \[x] Full screen for pop-out desktop windows (F11 and a button)
 
-\- \[ ] Desktop scaling choice: fit to window (today's behavior) or 1:1 with scrollbars
+\- \[x] Desktop scaling choice: fit to window (today's behavior) or 1:1 with scrollbars
 
 \- \[ ] Pop-out windows remember their size and position per connection
 

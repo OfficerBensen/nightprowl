@@ -8,6 +8,7 @@ import {
   type Connection,
   type ConnectionInput,
   type CryptoProfile,
+  type DesktopScaling,
   type Folder,
   type Protocol,
   type SecretUpdate,
@@ -63,10 +64,11 @@ function toInput(c: Connection | null, folderId: string | null): ConnectionInput
       cryptoProfile: "modern",
       x11Forwarding: false,
       sharedClipboard: false,
+      desktopScaling: "fit",
     };
   }
   const { name, protocol, host, port, username, authMethod, keyPath, folderId: f, tags, notes, cryptoProfile } = c;
-  const { x11Forwarding, sharedClipboard } = c;
+  const { x11Forwarding, sharedClipboard, desktopScaling } = c;
   return {
     name,
     protocol,
@@ -81,6 +83,7 @@ function toInput(c: Connection | null, folderId: string | null): ConnectionInput
     cryptoProfile,
     x11Forwarding,
     sharedClipboard,
+    desktopScaling,
   };
 }
 
@@ -103,7 +106,7 @@ function isDirty(
   const base = toInput(saved, null);
   const fields: (keyof ConnectionInput)[] = [
     "name", "protocol", "host", "port", "username", "authMethod", "folderId", "notes", "cryptoProfile", "x11Forwarding",
-    "sharedClipboard",
+    "sharedClipboard", "desktopScaling",
   ];
   if (fields.some((k) => form[k] !== base[k])) return true;
   if (form.authMethod === "key" && (form.keyPath ?? "") !== (base.keyPath ?? "")) return true;
@@ -450,6 +453,25 @@ export function ConnectionEditor(props: Props) {
             Programs on the server can see your other windows on this X display and read what you type into them. Turn
             this on only for servers you trust.
           </p>
+        )}
+
+        {(form.protocol === "rdp" || form.protocol === "vnc") && (
+          <label className="span-2">
+            Desktop scaling
+            <select
+              value={form.desktopScaling}
+              onChange={(e) => set("desktopScaling", e.target.value as DesktopScaling)}
+            >
+              <option value="fit">Fit to window</option>
+              <option value="actual">Actual size (1:1), with scrollbars</option>
+            </select>
+            <span className="hint">
+              {form.desktopScaling === "fit"
+                ? "The desktop is scaled to the window, and the server is asked to resize it to match when the window changes size."
+                : "The desktop keeps its own size and is shown pixel for pixel; scroll with the scrollbars or Shift+wheel."}{" "}
+              You can switch while connected with the zoom buttons.
+            </span>
+          </label>
         )}
 
         {(form.protocol === "rdp" || form.protocol === "vnc") && (

@@ -86,7 +86,7 @@ const MSG_POINTER = 3;
 const MSG_POINTER_DEFAULT = 4;
 const MSG_POINTER_HIDDEN = 5;
 
-/** VNC zoom: "fit" scales the desktop down to the viewport (and the server may resize the desktop
+/** Zoom: "fit" scales the desktop down to the viewport (and the server may resize the desktop
  * to match); a number is a fixed scale, with scrollbars when the desktop is larger than the view. */
 type Zoom = "fit" | number;
 const ZOOM_LEVELS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
@@ -139,10 +139,9 @@ export function DesktopTab({
   const [secretPrompt, setSecretPrompt] = useState<string | null | false>(false);
   const [showInfo, setShowInfo] = useState(false);
   const [desktop, setDesktop] = useState<{ width: number; height: number } | null>(null);
-  const [zoom, setZoomState] = useState<Zoom>("fit");
-  const zoomRef = useRef<Zoom>("fit");
-  /** Zoom and scrolling are offered for VNC. */
-  const zoomable = protocol === "vnc";
+  // Starts at the connection's saved scaling: fit to the window, or 1:1 with scrollbars.
+  const [zoom, setZoomState] = useState<Zoom>(() => (connection.desktopScaling === "actual" ? 1 : "fit"));
+  const zoomRef = useRef<Zoom>(zoom);
   /** Why "Pop out" failed. */
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -606,41 +605,39 @@ export function DesktopTab({
             Pop out
           </button>
         )}
-        {zoomable && (
-          <span className="zoom-group" role="group" aria-label="Zoom">
-            <button
-              type="button"
-              onClick={() => setZoom(stepZoom(currentScale(), -1))}
-              disabled={!connected || zoom === MIN_ZOOM}
-              title="Zoom out"
-              aria-label="Zoom out"
-            >
-              −
-            </button>
-            <button
-              type="button"
-              className="zoom-level"
-              onClick={() => setZoom(zoom === "fit" ? 1 : "fit")}
-              disabled={!connected}
-              title={
-                zoom === "fit"
-                  ? "Fit to window. Click for actual size (100%), with scrollbars"
-                  : "Zoomed: move around with the scrollbars or Shift+wheel. Click to fit the desktop to the window"
-              }
-            >
-              {zoom === "fit" ? "Fit" : `${Math.round(zoom * 100)}%`}
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoom(stepZoom(currentScale(), 1))}
-              disabled={!connected || zoom === MAX_ZOOM}
-              title="Zoom in"
-              aria-label="Zoom in"
-            >
-              +
-            </button>
-          </span>
-        )}
+        <span className="zoom-group" role="group" aria-label="Zoom">
+          <button
+            type="button"
+            onClick={() => setZoom(stepZoom(currentScale(), -1))}
+            disabled={!connected || zoom === MIN_ZOOM}
+            title="Zoom out"
+            aria-label="Zoom out"
+          >
+            −
+          </button>
+          <button
+            type="button"
+            className="zoom-level"
+            onClick={() => setZoom(zoom === "fit" ? 1 : "fit")}
+            disabled={!connected}
+            title={
+              zoom === "fit"
+                ? "Fit to window. Click for actual size (100%), with scrollbars"
+                : "Zoomed: move around with the scrollbars or Shift+wheel. Click to fit the desktop to the window"
+            }
+          >
+            {zoom === "fit" ? "Fit" : `${Math.round(zoom * 100)}%`}
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoom(stepZoom(currentScale(), 1))}
+            disabled={!connected || zoom === MAX_ZOOM}
+            title="Zoom in"
+            aria-label="Zoom in"
+          >
+            +
+          </button>
+        </span>
         <button type="button" onClick={sendCtrlAltDel} disabled={!connected} title="Send Ctrl+Alt+Del to the remote desktop">
           Ctrl+Alt+Del
         </button>

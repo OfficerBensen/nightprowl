@@ -59,6 +59,12 @@ string_enum!(
     CryptoProfile { Modern => "modern", Fips => "fips", Legacy => "legacy" }
 );
 
+string_enum!(
+    /// How a remote desktop (RDP, VNC) is shown when it opens: scaled to fit the window, with
+    /// the server asked to match its size, or 1:1 with scrollbars. Ignored for SSH and SFTP.
+    DesktopScaling { Fit => "fit", Actual => "actual" }
+);
+
 impl AuthMethod {
     /// Whether this method may have a secret (password or key passphrase) in the keyring.
     /// Smart-card PINs are never stored.
@@ -117,6 +123,8 @@ pub struct Connection {
     pub x11_forwarding: bool,
     /// RDP and VNC only: share the clipboard (text) with the remote desktop.
     pub shared_clipboard: bool,
+    /// RDP and VNC only: fit to the window or show 1:1 when the desktop opens.
+    pub desktop_scaling: DesktopScaling,
     pub has_secret: bool,
     pub created_at: i64,
     pub updated_at: i64,
@@ -147,10 +155,16 @@ pub struct ConnectionInput {
     pub x11_forwarding: bool,
     #[serde(default)]
     pub shared_clipboard: bool,
+    #[serde(default = "default_scaling")]
+    pub desktop_scaling: DesktopScaling,
 }
 
 fn default_profile() -> CryptoProfile {
     CryptoProfile::Modern
+}
+
+fn default_scaling() -> DesktopScaling {
+    DesktopScaling::Fit
 }
 
 impl From<&Connection> for ConnectionInput {
@@ -169,6 +183,7 @@ impl From<&Connection> for ConnectionInput {
             crypto_profile: c.crypto_profile,
             x11_forwarding: c.x11_forwarding,
             shared_clipboard: c.shared_clipboard,
+            desktop_scaling: c.desktop_scaling,
         }
     }
 }
@@ -298,6 +313,9 @@ impl ConnectionInput {
         self.x11_forwarding &= self.protocol == Protocol::Ssh;
         // The clipboard is shared with remote desktops only.
         self.shared_clipboard &= matches!(self.protocol, Protocol::Rdp | Protocol::Vnc);
+        if !matches!(self.protocol, Protocol::Rdp | Protocol::Vnc) {
+            self.desktop_scaling = DesktopScaling::Fit;
+        }
 
         Ok(self)
     }
@@ -322,6 +340,7 @@ pub(crate) mod tests {
             crypto_profile: CryptoProfile::Modern,
             x11_forwarding: false,
             shared_clipboard: false,
+            desktop_scaling: DesktopScaling::Fit,
         }
     }
 
@@ -392,6 +411,22 @@ pub(crate) mod tests {
             let mut i = input.clone();
             i.protocol = p;
             assert_eq!(i.normalize().unwrap().shared_clipboard, kept, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn desktop_scaling_only_for_desktops() {
+        let mut input = ssh_input();
+        input.desktop_scaling = DesktopScaling::Actual;
+        for (p, want) in [
+            (Protocol::Ssh, DesktopScaling::Fit),
+            (Protocol::Sftp, DesktopScaling::Fit),
+            (Protocol::Rdp, DesktopScaling::Actual),
+            (Protocol::Vnc, DesktopScaling::Actual),
+        ] {
+            let mut i = input.clone();
+            i.protocol = p;
+            assert_eq!(i.normalize().unwrap().desktop_scaling, want, "{p:?}");
         }
     }
 
