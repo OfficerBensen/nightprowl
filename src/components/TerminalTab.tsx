@@ -17,6 +17,7 @@ import {
   type SessionStatus,
 } from "../lib/ipc";
 import { fontSizeKey, getAppearance, stepFontSize, terminalTheme, useAppearance } from "../lib/appearance";
+import { broadcastInput, isBroadcasting, registerTerminal, setBroadcasting, stopBroadcasting, useBroadcast } from "../lib/broadcast";
 import { useAutoReconnect } from "../lib/reconnect";
 import { FilesPanel } from "./FilesPanel";
 import { ReconnectBar } from "./ReconnectBar";
@@ -25,6 +26,8 @@ import { SnippetPicker } from "./SnippetPicker";
 import { SnippetsDialog } from "./SnippetsDialog";
 
 interface Props {
+  /** This terminal's id in the app, shared with the broadcast group. */
+  tabId: string;
   connection: Connection;
   active: boolean;
   onState: (state: SessionState) => void;
@@ -43,7 +46,7 @@ const STATE_TEXT: Record<SessionState, string> = {
 
 /** One SSH terminal, with an optional SFTP files panel beside it. Keeps its xterm instance while hidden so the
  * scrollback survives tab switches. */
-export function TerminalTab({ connection, active, onState, onClose }: Props) {
+export function TerminalTab({ tabId, connection, active, onState, onClose }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -56,7 +59,8 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
   const connRef = useRef(connection);
   const onStateRef = useRef(onState);
   const onCloseRef = useRef(onClose);
-  /** Sends typed input to this session (snippets go through it too). */
+  const tabIdRef = useRef(tabId);
+  /** Sends typed input the way the user meant it: to this session, or to the broadcast group. */
   const typeRef = useRef<(data: string) => void>(() => undefined);
 
   const [status, setStatus] = useState<SessionStatus>({ state: "connecting" });
@@ -73,6 +77,8 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
   const [showFiles, setShowFiles] = useState(connection.protocol === "sftp");
   const [showSnippets, setShowSnippets] = useState(false);
   const [manageSnippets, setManageSnippets] = useState(false);
+  const broadcast = useBroadcast();
+  const broadcasting = broadcast.has(tabId);
   const appearance = useAppearance();
   const connectRef = useRef<(secret: string | null) => Promise<void>>(async () => undefined);
   const {
@@ -86,6 +92,7 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
     connRef.current = connection;
     onStateRef.current = onState;
     onCloseRef.current = onClose;
+    tabIdRef.current = tabId;
   });
 
   const endSession = useCallback(() => {
@@ -231,6 +238,11 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
         if (connectedRef.current) setShowSnippets(true);
         return false;
       }
+      if (ev.code === "KeyB") {
+        ev.preventDefault();
+        setBroadcasting(tabIdRef.current, !isBroadcasting(tabIdRef.current));
+        return false;
+      }
       if (ev.code === "KeyC") {
         if (term.hasSelection()) void navigator.clipboard.writeText(term.getSelection()).catch(() => undefined);
         return false;
@@ -254,9 +266,12 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
       const s = sessionRef.current;
       if (s && connectedRef.current) void ipc.sessionInput(s.id, data).catch(() => undefined);
     };
+    const unregister = registerTerminal(tabIdRef.current, sendOwn);
     const typed = (data: string) => {
       if (sessionRef.current && connectedRef.current) {
-        sendOwn(data);
+        // Broadcast only from a connected terminal, so R or Enter on an ended one stays local.
+        if (isBroadcasting(tabIdRef.current)) broadcastInput(data);
+        else sendOwn(data);
       } else if (endedRef.current) {
         if (data === "r" || data === "R") {
           endedRef.current = false;
@@ -291,6 +306,7 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
 
     return () => {
       endSession();
+      unregister();
       typeRef.current = () => undefined;
       observer.disconnect();
       dataSub.dispose();
@@ -325,7 +341,8 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
     return () => cancelAnimationFrame(raf);
   }, [active]);
 
-  /** Types a snippet as one paste (so a shell with bracketed paste runs nothing early), then Enter if asked. */
+  /** Types a snippet as one paste (so a shell with bracketed paste runs nothing early), then Enter if asked. Goes
+   * wherever typing goes, so a broadcasting terminal sends it to the whole group. */
   function pickSnippet(command: string, run: boolean) {
     setShowSnippets(false);
     const term = termRef.current;
@@ -404,6 +421,14 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
         >
           Snippets
         </button>
+        <button
+          type="button"
+          onClick={() => setBroadcasting(tabId, !broadcasting)}
+          aria-pressed={broadcasting}
+          title="Send what you type here to every terminal with Broadcast on (Ctrl+Shift+B)"
+        >
+          Broadcast
+        </button>
         <button type="button" onClick={() => setShowFiles((v) => !v)} aria-pressed={showFiles}>
           Files
         </button>
@@ -440,6 +465,21 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
             termRef.current?.focus();
           }}
         />
+      )}
+      {broadcasting && (
+        <div className="session-broadcast" role="status">
+          <span>
+            Broadcasting: what you type goes to {broadcast.size === 1 ? "this terminal only, until another one turns Broadcast on" : `all ${broadcast.size} terminals with Broadcast on`}.
+          </span>
+          <button type="button" onClick={() => setBroadcasting(tabId, false)}>
+            Stop here
+          </button>
+          {broadcast.size > 1 && (
+            <button type="button" onClick={stopBroadcasting}>
+              Stop all
+            </button>
+          )}
+        </div>
       )}
 
       {countdown && (
@@ -490,7 +530,7 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
       )}
 
       <div className="session-body">
-        <div className="terminal-wrap">
+        <div className={`terminal-wrap ${broadcasting ? "terminal-broadcast" : ""}`}>
           <div className="terminal-host" ref={hostRef} />
 
           {hostKey && (

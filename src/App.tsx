@@ -13,6 +13,7 @@ import { TerminalTab } from "./components/TerminalTab";
 import { TransfersDrawer } from "./components/TransfersDrawer";
 import { SnippetsDialog } from "./components/SnippetsDialog";
 import { fontSizeKey, stepFontSize } from "./lib/appearance";
+import { useBroadcast } from "./lib/broadcast";
 import { errorMessage, ipc, type AppInfo, type Connection, type Folder, type SessionState } from "./lib/ipc";
 
 type Pane =
@@ -52,6 +53,7 @@ export default function App() {
   /** null shows the connections pane. */
   const [activeTab, setActiveTab] = useState<string | null>(null);
   const [dragTab, setDragTab] = useState<string | null>(null);
+  const broadcast = useBroadcast();
 
   const refresh = useCallback(async () => {
     try {
@@ -264,10 +266,11 @@ export default function App() {
                   role="tab"
                   className="tab-label"
                   aria-selected={activeTab === t.tabId}
-                  title={`${live.username ? `${live.username}@` : ""}${live.host}:${live.port}`}
+                  title={`${live.username ? `${live.username}@` : ""}${live.host}:${live.port}${broadcast.has(t.tabId) ? "\nBroadcast typing is on" : ""}`}
                   onClick={() => setActiveTab(t.tabId)}
                 >
                   <span className={`dot dot-${t.state}`} aria-hidden="true" />
+                  {broadcast.has(t.tabId) && <BroadcastIcon />}
                   {live.name}
                 </button>
                 <button
@@ -308,7 +311,7 @@ export default function App() {
               onPoppedOut={() => closeTab(t.tabId)}
             />
           ) : (
-            <TerminalTab key={t.tabId} {...props} />
+            <TerminalTab key={t.tabId} tabId={t.tabId} {...props} />
           );
         })}
         <section className="pane" hidden={activeTab !== null}>
@@ -362,6 +365,15 @@ export default function App() {
   );
 }
 
+function BroadcastIcon() {
+  return (
+    <svg className="tab-broadcast" width="14" height="14" viewBox="0 0 16 16" aria-label="Broadcasting" role="img">
+      <circle cx="8" cy="8" r="1.6" fill="currentColor" />
+      <path d="M5.2 5.2a4 4 0 0 0 0 5.6M10.8 5.2a4 4 0 0 1 0 5.6M3 3a7 7 0 0 0 0 10M13 3a7 7 0 0 1 0 10" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 function Welcome({ onNewConnection }: { onNewConnection: () => void }) {
   return (
     <div className="welcome">
@@ -374,7 +386,7 @@ function Welcome({ onNewConnection }: { onNewConnection: () => void }) {
       <ul className="tips">
         <li>Open the same host as many times as you like; every tab is its own session. Drag tabs to reorder them.</li>
         <li>In a terminal, Ctrl+Shift+C copies the selection and Ctrl+Shift+V pastes. Ctrl+click opens a link.</li>
-        <li>Ctrl+Shift+S in a terminal types a saved snippet; add snippets with Snippets in the app bar.</li>
+        <li>Broadcast (Ctrl+Shift+B) types into several terminals at once; Ctrl+Shift+S types a saved snippet.</li>
         <li>Files opens an SFTP browser on the same SSH connection; transfers show in the bar below.</li>
         <li>SSH, SFTP, RDP and VNC. Smart cards (CAC/PIV) work for SSH sign-in and RDP redirection.</li>
       </ul>
