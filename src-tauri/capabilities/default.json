@@ -46,6 +46,9 @@
     "allow-smart-card-status",
     "allow-set-pkcs11-module",
     "allow-lock-smart-cards",
+    "allow-list-snippets",
+    "allow-save-snippet",
+    "allow-delete-snippet",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]

@@ -5,6 +5,7 @@ pub mod known_hosts;
 pub mod models;
 pub mod repo;
 pub mod settings;
+pub mod snippets;
 pub mod tls_certs;
 pub mod transfer;
 pub mod window_geometry;
@@ -31,6 +32,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0009_window_geometry.sql"),
     include_str!("../../migrations/0010_jump_hosts.sql"),
     include_str!("../../migrations/0011_port_forwards.sql"),
+    include_str!("../../migrations/0012_snippets.sql"),
 ];
 
 pub struct Db {

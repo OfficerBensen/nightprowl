@@ -131,6 +131,9 @@ pub fn run() {
             card_cmd::smart_card_status,
             card_cmd::set_pkcs11_module,
             card_cmd::lock_smart_cards,
+            commands::snippets::list_snippets,
+            commands::snippets::save_snippet,
+            commands::snippets::delete_snippet,
         ])
         .build(tauri::generate_context!())
         .map(|app| {

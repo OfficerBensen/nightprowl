@@ -42,6 +42,9 @@ const COMMANDS: &[&str] = &[
     "smart_card_status",
     "set_pkcs11_module",
     "lock_smart_cards",
+    "list_snippets",
+    "save_snippet",
+    "delete_snippet",
 ];
 
 fn main() {

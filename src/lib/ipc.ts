@@ -378,6 +378,20 @@ export async function listenTransfer(id: string, h: TransferHandlers): Promise<(
   return () => offs.forEach((off) => off());
 }
 
+/** Mirrors `db::snippets::Snippet`: a saved command a terminal can type for you. */
+export interface Snippet {
+  id: string;
+  name: string;
+  command: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SnippetInput {
+  name: string;
+  command: string;
+}
+
 export const ipc = {
   appInfo: () => invoke<AppInfo>("app_info"),
 
@@ -449,6 +463,10 @@ export const ipc = {
   answerHostKey: (sessionId: string, accept: boolean) => invoke<null>("answer_host_key", { sessionId, accept }),
   /** Answers a jump host's secret question; null cancels the connection. The secret is not kept. */
   answerSecret: (sessionId: string, secret: string | null) => invoke<null>("answer_secret", { sessionId, secret }),
+  listSnippets: () => invoke<Snippet[]>("list_snippets"),
+  saveSnippet: (id: string | null, input: SnippetInput) => invoke<Snippet>("save_snippet", { id, input }),
+  deleteSnippet: (id: string) => invoke<null>("delete_snippet", { id }),
+
   listKnownHosts: () => invoke<KnownHost[]>("list_known_hosts"),
   removeKnownHost: (host: string, port: number, fingerprint: string) =>
     invoke<null>("remove_known_host", { host, port, fingerprint }),

@@ -4,6 +4,7 @@ interface Props {
   onImport: () => void;
   onExport: () => void;
   onKnownHosts: () => void;
+  onSnippets: () => void;
   onSmartCards: () => void;
   onAppearance: () => void;
   onAbout: () => void;
@@ -53,6 +54,9 @@ export function Toolbar(props: Props) {
         </button>
         <button type="button" className="link" onClick={props.onKnownHosts}>
           Known hosts
+        </button>
+        <button type="button" className="link" onClick={props.onSnippets}>
+          Snippets
         </button>
         <button type="button" className="link" onClick={props.onSmartCards}>
           Smart cards

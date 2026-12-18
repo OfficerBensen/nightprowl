@@ -21,6 +21,8 @@ import { useAutoReconnect } from "../lib/reconnect";
 import { FilesPanel } from "./FilesPanel";
 import { ReconnectBar } from "./ReconnectBar";
 import { HostKeyDialog, JumpSecretDialog, SecretDialog, type SecretKind } from "./SessionDialogs";
+import { SnippetPicker } from "./SnippetPicker";
+import { SnippetsDialog } from "./SnippetsDialog";
 
 interface Props {
   connection: Connection;
@@ -54,6 +56,8 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
   const connRef = useRef(connection);
   const onStateRef = useRef(onState);
   const onCloseRef = useRef(onClose);
+  /** Sends typed input to this session (snippets go through it too). */
+  const typeRef = useRef<(data: string) => void>(() => undefined);
 
   const [status, setStatus] = useState<SessionStatus>({ state: "connecting" });
   const [algorithms, setAlgorithms] = useState<NegotiatedAlgorithms | null>(null);
@@ -67,6 +71,8 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
   /** Set while connected; the files panel uses it. */
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [showFiles, setShowFiles] = useState(connection.protocol === "sftp");
+  const [showSnippets, setShowSnippets] = useState(false);
+  const [manageSnippets, setManageSnippets] = useState(false);
   const appearance = useAppearance();
   const connectRef = useRef<(secret: string | null) => Promise<void>>(async () => undefined);
   const {
@@ -220,6 +226,11 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
         return false;
       }
       if (!ev.ctrlKey || !ev.shiftKey) return true;
+      if (ev.code === "KeyS") {
+        ev.preventDefault();
+        if (connectedRef.current) setShowSnippets(true);
+        return false;
+      }
       if (ev.code === "KeyC") {
         if (term.hasSelection()) void navigator.clipboard.writeText(term.getSelection()).catch(() => undefined);
         return false;
@@ -238,10 +249,14 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
     termRef.current = term;
     fitRef.current = fit;
 
-    const dataSub = term.onData((data) => {
+    /** Input to this session only; nothing while it is not connected. */
+    const sendOwn = (data: string) => {
       const s = sessionRef.current;
-      if (s && connectedRef.current) {
-        void ipc.sessionInput(s.id, data).catch(() => undefined);
+      if (s && connectedRef.current) void ipc.sessionInput(s.id, data).catch(() => undefined);
+    };
+    const typed = (data: string) => {
+      if (sessionRef.current && connectedRef.current) {
+        sendOwn(data);
       } else if (endedRef.current) {
         if (data === "r" || data === "R") {
           endedRef.current = false;
@@ -255,7 +270,9 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
           onCloseRef.current();
         }
       }
-    });
+    };
+    typeRef.current = typed;
+    const dataSub = term.onData(typed);
     const resizeSub = term.onResize(({ cols, rows }) => {
       const s = sessionRef.current;
       if (s && connectedRef.current) void ipc.sessionResize(s.id, cols, rows).catch(() => undefined);
@@ -274,6 +291,7 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
 
     return () => {
       endSession();
+      typeRef.current = () => undefined;
       observer.disconnect();
       dataSub.dispose();
       resizeSub.dispose();
@@ -306,6 +324,16 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
     });
     return () => cancelAnimationFrame(raf);
   }, [active]);
+
+  /** Types a snippet as one paste (so a shell with bracketed paste runs nothing early), then Enter if asked. */
+  function pickSnippet(command: string, run: boolean) {
+    setShowSnippets(false);
+    const term = termRef.current;
+    if (!term || !connectedRef.current) return;
+    term.paste(command);
+    if (run) typeRef.current("\r");
+    term.focus();
+  }
 
   function disconnect() {
     endSession();
@@ -366,6 +394,16 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
               : STATE_TEXT[status.state]}
         </span>
         <span className="spacer" />
+        <button
+          type="button"
+          onClick={() => setShowSnippets((v) => !v)}
+          aria-pressed={showSnippets}
+          aria-haspopup="dialog"
+          disabled={status.state !== "connected"}
+          title="Type a saved command (Ctrl+Shift+S)"
+        >
+          Snippets
+        </button>
         <button type="button" onClick={() => setShowFiles((v) => !v)} aria-pressed={showFiles}>
           Files
         </button>
@@ -382,6 +420,27 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
           </button>
         )}
       </div>
+      {showSnippets && (
+        <SnippetPicker
+          onPick={(s, run) => pickSnippet(s.command, run)}
+          onManage={() => {
+            setShowSnippets(false);
+            setManageSnippets(true);
+          }}
+          onClose={() => {
+            setShowSnippets(false);
+            termRef.current?.focus();
+          }}
+        />
+      )}
+      {manageSnippets && (
+        <SnippetsDialog
+          onClose={() => {
+            setManageSnippets(false);
+            termRef.current?.focus();
+          }}
+        />
+      )}
 
       {countdown && (
         <ReconnectBar

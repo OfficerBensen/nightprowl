@@ -11,6 +11,7 @@ import { Sidebar, type Selection } from "./components/Sidebar";
 import { Toolbar } from "./components/Toolbar";
 import { TerminalTab } from "./components/TerminalTab";
 import { TransfersDrawer } from "./components/TransfersDrawer";
+import { SnippetsDialog } from "./components/SnippetsDialog";
 import { fontSizeKey, stepFontSize } from "./lib/appearance";
 import { errorMessage, ipc, type AppInfo, type Connection, type Folder, type SessionState } from "./lib/ipc";
 
@@ -42,6 +43,7 @@ export default function App() {
   const [showKnownHosts, setShowKnownHosts] = useState(false);
   const [showSmartCards, setShowSmartCards] = useState(false);
   const [showAppearance, setShowAppearance] = useState(false);
+  const [showSnippets, setShowSnippets] = useState(false);
   const [about, setAbout] = useState<AppInfo | null>(null);
   // Bumped to remount an editor when the same item is reopened.
   const [paneKey, setPaneKey] = useState(0);
@@ -194,6 +196,7 @@ export default function App() {
         onImport={doImport}
         onExport={doExport}
         onKnownHosts={() => setShowKnownHosts(true)}
+        onSnippets={() => setShowSnippets(true)}
         onSmartCards={() => setShowSmartCards(true)}
         onAppearance={() => setShowAppearance(true)}
         onAbout={() => {
@@ -219,6 +222,7 @@ export default function App() {
       {showKnownHosts && <KnownHostsDialog onClose={() => setShowKnownHosts(false)} />}
       {showSmartCards && <SmartCardDialog onClose={() => setShowSmartCards(false)} />}
       {showAppearance && <AppearanceDialog onClose={() => setShowAppearance(false)} />}
+      {showSnippets && <SnippetsDialog onClose={() => setShowSnippets(false)} />}
       {about && <AboutDialog info={about} onClose={() => setAbout(null)} />}
       <main className="workspace">
         <div className="tabbar" role="tablist" aria-label="Sessions">
@@ -370,6 +374,7 @@ function Welcome({ onNewConnection }: { onNewConnection: () => void }) {
       <ul className="tips">
         <li>Open the same host as many times as you like; every tab is its own session. Drag tabs to reorder them.</li>
         <li>In a terminal, Ctrl+Shift+C copies the selection and Ctrl+Shift+V pastes. Ctrl+click opens a link.</li>
+        <li>Ctrl+Shift+S in a terminal types a saved snippet; add snippets with Snippets in the app bar.</li>
         <li>Files opens an SFTP browser on the same SSH connection; transfers show in the bar below.</li>
         <li>SSH, SFTP, RDP and VNC. Smart cards (CAC/PIV) work for SSH sign-in and RDP redirection.</li>
       </ul>

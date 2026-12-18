@@ -26,6 +26,7 @@ Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript fron
 - Host key verification with a known-hosts store and clear first-connect and key-changed prompts
 - Negotiated algorithms shown in the session tab's info panel
 - Optional X11 forwarding per connection (off by default)
+- Saved command snippets (**Snippets** in the app bar): **Ctrl+Shift+S** in a terminal types one, **Ctrl+Enter** runs it
 
 **SFTP**
 - Runs over the same SSH connection as the terminal, on its own channel, so transfers never block typing
@@ -209,7 +210,7 @@ src-tauri/tests/     Container definitions for integration tests
 
 ### Where data lives
 
-Saved connections, known hosts and pinned certificates are in `nightprowl.db` in the app data folder (on Windows `%APPDATA%\dev.nightprowl.app`, on macOS `~/Library/Application Support/dev.nightprowl.app`, on Linux `~/.local/share/dev.nightprowl.app`). Secrets are in the OS keyring. Appearance settings are in the webview's local storage.
+Saved connections, snippets, known hosts and pinned certificates are in `nightprowl.db` in the app data folder (on Windows `%APPDATA%\dev.nightprowl.app`, on macOS `~/Library/Application Support/dev.nightprowl.app`, on Linux `~/.local/share/dev.nightprowl.app`). Secrets are in the OS keyring. Appearance settings are in the webview's local storage.
 
 ## Changelog
 
