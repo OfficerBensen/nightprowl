@@ -7,7 +7,7 @@ use rusqlite::{Connection as SqliteConn, OptionalExtension, Row, params};
 
 use super::models::{
     AuthMethod, Connection, ConnectionInput, CryptoProfile, DesktopScaling, Folder, FolderInput,
-    Protocol, normalize_name,
+    MAX_JUMP_HOSTS, Protocol, normalize_name,
 };
 use super::{new_id, now};
 use crate::error::{AppError, AppResult};
@@ -109,8 +109,8 @@ pub fn delete_folder(conn: &SqliteConn, id: &str) -> AppResult<()> {
 // ---------- connections ----------
 
 const CONNECTION_COLUMNS: &str = "id, name, protocol, host, port, username, auth_method, \
-     key_path, folder_id, notes, crypto_profile, x11_forwarding, shared_clipboard, desktop_scaling, secret_ref, \
-     created_at, updated_at";
+     key_path, folder_id, notes, crypto_profile, x11_forwarding, shared_clipboard, desktop_scaling, jump_host_id, \
+     secret_ref, created_at, updated_at";
 
 fn connection_from_row(row: &Row<'_>) -> rusqlite::Result<(Connection, Option<String>)> {
     let protocol: String = row.get("protocol")?;
@@ -138,6 +138,7 @@ fn connection_from_row(row: &Row<'_>) -> rusqlite::Result<(Connection, Option<St
             x11_forwarding: row.get("x11_forwarding")?,
             shared_clipboard: row.get("shared_clipboard")?,
             desktop_scaling: DesktopScaling::parse(&scaling).map_err(to_sql_err)?,
+            jump_host_id: row.get("jump_host_id")?,
             has_secret: secret_ref.is_some(),
             created_at: row.get("created_at")?,
             updated_at: row.get("updated_at")?,
@@ -207,6 +208,85 @@ fn check_folder(conn: &SqliteConn, folder_id: Option<&str>) -> AppResult<()> {
     Ok(())
 }
 
+/// The jump hosts in front of a connection, outermost (the one dialled directly) first, each
+/// with its keyring reference. Fails if one is missing or not SSH, if the chain loops, or if
+/// it is longer than `MAX_JUMP_HOSTS`.
+pub fn jump_chain(
+    conn: &SqliteConn,
+    connection: &Connection,
+) -> AppResult<Vec<(Connection, Option<String>)>> {
+    let mut chain: Vec<(Connection, Option<String>)> = Vec::new();
+    let mut next = connection.jump_host_id.clone();
+    while let Some(id) = next {
+        if id == connection.id || chain.iter().any(|(c, _)| c.id == id) {
+            return Err(AppError::InvalidInput(format!(
+                "the jump hosts of '{}' go round in a loop",
+                connection.name
+            )));
+        }
+        if chain.len() == MAX_JUMP_HOSTS {
+            return Err(AppError::InvalidInput(format!(
+                "'{}' has more than {MAX_JUMP_HOSTS} jump hosts",
+                connection.name
+            )));
+        }
+        let (hop, secret_ref) = get_connection_with_ref(conn, &id)
+            .map_err(|_| AppError::InvalidInput("the jump host no longer exists".into()))?;
+        if !matches!(hop.protocol, Protocol::Ssh | Protocol::Sftp) {
+            return Err(AppError::InvalidInput(format!(
+                "jump host '{}' is not an SSH connection",
+                hop.name
+            )));
+        }
+        next = hop.jump_host_id.clone();
+        chain.push((hop, secret_ref));
+    }
+    chain.reverse();
+    Ok(chain)
+}
+
+/// Checks that `input`'s jump host can be used by the connection `id`.
+fn check_jump_host(conn: &SqliteConn, id: &str, input: &ConnectionInput) -> AppResult<()> {
+    if input.jump_host_id.is_none() {
+        return Ok(());
+    }
+    let probe = Connection {
+        id: id.to_owned(),
+        name: input.name.clone(),
+        protocol: input.protocol,
+        host: input.host.clone(),
+        port: input.port,
+        username: input.username.clone(),
+        auth_method: input.auth_method,
+        key_path: None,
+        folder_id: None,
+        tags: Vec::new(),
+        notes: String::new(),
+        crypto_profile: input.crypto_profile,
+        x11_forwarding: false,
+        shared_clipboard: false,
+        desktop_scaling: input.desktop_scaling,
+        jump_host_id: input.jump_host_id.clone(),
+        has_secret: false,
+        created_at: 0,
+        updated_at: 0,
+    };
+    jump_chain(conn, &probe).map(|_| ())
+}
+
+/// Sets or clears a connection's jump host (import links them after inserting them all).
+pub fn set_jump_host(conn: &SqliteConn, id: &str, jump_host_id: Option<&str>) -> AppResult<()> {
+    let mut input = ConnectionInput::from(&get_connection(conn, id)?);
+    input.jump_host_id = jump_host_id.map(str::to_owned);
+    let input = input.normalize()?;
+    check_jump_host(conn, id, &input)?;
+    conn.execute(
+        "UPDATE connections SET jump_host_id = ?2 WHERE id = ?1",
+        params![id, input.jump_host_id],
+    )?;
+    Ok(())
+}
+
 fn write_tags(conn: &SqliteConn, id: &str, tags: &[String]) -> AppResult<()> {
     conn.execute("DELETE FROM connection_tags WHERE connection_id = ?1", [id])?;
     let mut stmt =
@@ -227,11 +307,12 @@ pub fn insert_connection(
 ) -> AppResult<Connection> {
     let input = input.normalize()?;
     check_folder(conn, input.folder_id.as_deref())?;
+    check_jump_host(conn, id, &input)?;
     let ts = now();
     conn.execute(
         &format!(
             "INSERT INTO connections ({CONNECTION_COLUMNS}) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17)"
         ),
         params![
             id,
@@ -248,6 +329,7 @@ pub fn insert_connection(
             input.x11_forwarding,
             input.shared_clipboard,
             input.desktop_scaling.as_str(),
+            input.jump_host_id,
             secret_ref,
             ts,
         ],
@@ -264,11 +346,12 @@ pub fn update_connection(
 ) -> AppResult<Connection> {
     let input = input.normalize()?;
     check_folder(conn, input.folder_id.as_deref())?;
+    check_jump_host(conn, id, &input)?;
     let changed = conn.execute(
         "UPDATE connections SET name = ?2, protocol = ?3, host = ?4, port = ?5, username = ?6, \
          auth_method = ?7, key_path = ?8, folder_id = ?9, notes = ?10, crypto_profile = ?11, \
-         x11_forwarding = ?12, shared_clipboard = ?13, desktop_scaling = ?14, secret_ref = ?15, \
-         updated_at = ?16 WHERE id = ?1",
+         x11_forwarding = ?12, shared_clipboard = ?13, desktop_scaling = ?14, jump_host_id = ?15, \
+         secret_ref = ?16, updated_at = ?17 WHERE id = ?1",
         params![
             id,
             input.name,
@@ -284,12 +367,20 @@ pub fn update_connection(
             input.x11_forwarding,
             input.shared_clipboard,
             input.desktop_scaling.as_str(),
+            input.jump_host_id,
             secret_ref,
             now(),
         ],
     )?;
     if changed == 0 {
         return Err(AppError::NotFound(format!("connection {id}")));
+    }
+    // No longer SSH: connections that went through it connect directly.
+    if !matches!(input.protocol, Protocol::Ssh | Protocol::Sftp) {
+        conn.execute(
+            "UPDATE connections SET jump_host_id = NULL WHERE jump_host_id = ?1",
+            [id],
+        )?;
     }
     write_tags(conn, id, &input.tags)?;
     get_connection(conn, id)
@@ -317,6 +408,62 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    fn named(conn: &SqliteConn, name: &str, jump: Option<&str>) -> AppResult<Connection> {
+        let mut input = ssh_input();
+        input.name = name.into();
+        input.jump_host_id = jump.map(Into::into);
+        insert_connection(conn, &new_id(), input, None)
+    }
+
+    #[test]
+    fn jump_chains_are_checked() {
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.lock().unwrap();
+        let bastion = named(&conn, "bastion", None).unwrap();
+        let inner = named(&conn, "inner", Some(&bastion.id)).unwrap();
+        let target = named(&conn, "target", Some(&inner.id)).unwrap();
+        let chain: Vec<String> = jump_chain(&conn, &target)
+            .unwrap()
+            .into_iter()
+            .map(|(c, _)| c.name)
+            .collect();
+        assert_eq!(chain, ["bastion", "inner"]);
+
+        // A loop is refused, on update and through set_jump_host.
+        let mut input = ConnectionInput::from(&bastion);
+        input.jump_host_id = Some(target.id.clone());
+        assert!(update_connection(&conn, &bastion.id, input, None).is_err());
+        assert!(set_jump_host(&conn, &bastion.id, Some(&bastion.id)).is_err());
+        assert!(named(&conn, "ghost", Some("missing")).is_err());
+
+        // RDP connections never have one, and cannot be one.
+        let mut rdp = ssh_input();
+        rdp.protocol = Protocol::Rdp;
+        rdp.port = 3389;
+        rdp.auth_method = AuthMethod::Password;
+        rdp.jump_host_id = Some(bastion.id.clone());
+        let rdp = insert_connection(&conn, &new_id(), rdp, None).unwrap();
+        assert_eq!(rdp.jump_host_id, None);
+        assert!(named(&conn, "via-rdp", Some(&rdp.id)).is_err());
+
+        // A jump host that stops being SSH, or is deleted, is let go.
+        let mut input = ConnectionInput::from(&inner);
+        input.protocol = Protocol::Vnc;
+        input.port = 5900;
+        input.auth_method = AuthMethod::Password;
+        update_connection(&conn, &inner.id, input, None).unwrap();
+        assert_eq!(
+            get_connection(&conn, &target.id).unwrap().jump_host_id,
+            None
+        );
+        set_jump_host(&conn, &target.id, Some(&bastion.id)).unwrap();
+        delete_connection(&conn, &bastion.id).unwrap();
+        assert_eq!(
+            get_connection(&conn, &target.id).unwrap().jump_host_id,
+            None
+        );
     }
 
     #[test]

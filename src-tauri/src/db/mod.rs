@@ -29,6 +29,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0007_shared_clipboard.sql"),
     include_str!("../../migrations/0008_desktop_scaling.sql"),
     include_str!("../../migrations/0009_window_geometry.sql"),
+    include_str!("../../migrations/0010_jump_hosts.sql"),
 ];
 
 pub struct Db {

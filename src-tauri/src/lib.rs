@@ -117,6 +117,7 @@ pub fn run() {
             session_cmd::session_resize,
             session_cmd::close_session,
             session_cmd::answer_host_key,
+            session_cmd::answer_secret,
             hosts_cmd::list_known_hosts,
             hosts_cmd::remove_known_host,
             session_cmd::open_external_url,

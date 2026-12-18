@@ -65,7 +65,10 @@ pub fn export(conn: &SqliteConn) -> AppResult<ExportFile> {
         .collect();
     let connections = repo::list_connections(conn)?
         .iter()
-        .map(ExportConnection::from)
+        .map(|c| ExportConnection {
+            id: Some(c.id.clone()),
+            ..ExportConnection::from(c)
+        })
         .collect();
     Ok(ExportFile {
         format: FORMAT.into(),
@@ -149,8 +152,13 @@ pub fn import(conn: &SqliteConn, file: ExportFile) -> AppResult<ImportSummary> {
     let mut legacy = 0;
     let mut x11_disabled = 0;
     let mut clipboard_disabled = 0;
+    // Jump hosts are linked once every connection has its new id.
+    let mut conn_ids: HashMap<String, String> = HashMap::new();
+    let mut jumps: Vec<(String, String)> = Vec::new();
     for c in file.connections {
         let mut input = c;
+        let old_id = input.id.take();
+        let jump = input.jump_host_id.take();
         input.folder_id = input.folder_id.and_then(|f| id_map.get(&f).cloned());
         if std::mem::take(&mut input.x11_forwarding) {
             x11_disabled += 1;
@@ -161,9 +169,29 @@ pub fn import(conn: &SqliteConn, file: ExportFile) -> AppResult<ImportSummary> {
         let name = input.name.clone();
         let saved = repo::insert_connection(conn, &new_id(), input, None)
             .map_err(|e| prefix(e, &format!("connection '{name}'")))?;
+        if let Some(old) = old_id
+            && conn_ids.insert(old, saved.id.clone()).is_some()
+        {
+            return Err(AppError::InvalidInput(
+                "duplicate connection id in import".into(),
+            ));
+        }
+        if let Some(jump) = jump {
+            jumps.push((saved.id.clone(), jump));
+        }
         count += 1;
         if saved.crypto_profile == CryptoProfile::Legacy {
             legacy += 1;
+        }
+    }
+
+    // A jump host that is not in the file, or would make a loop, is left out: that
+    // connection connects directly.
+    for (id, old_jump) in jumps {
+        if let Some(jump) = conn_ids.get(&old_jump)
+            && let Err(e) = repo::set_jump_host(conn, &id, Some(jump))
+        {
+            tracing::warn!(error = %e, "imported jump host left out");
         }
     }
 
@@ -327,5 +355,44 @@ mod tests {
                 .iter()
                 .all(|c| !c.shared_clipboard)
         );
+    }
+
+    #[test]
+    fn jump_hosts_survive_export_and_import() {
+        let src = Db::open_in_memory().unwrap();
+        let json = {
+            let conn = src.lock().unwrap();
+            let mut bastion = ssh_input();
+            bastion.name = "bastion".into();
+            let bastion = repo::insert_connection(&conn, &new_id(), bastion, None).unwrap();
+            let mut target = ssh_input();
+            target.name = "target".into();
+            target.jump_host_id = Some(bastion.id);
+            repo::insert_connection(&conn, &new_id(), target, None).unwrap();
+            serde_json::to_string(&export(&conn).unwrap()).unwrap()
+        };
+        let dst = Db::open_in_memory().unwrap();
+        let conn = dst.lock().unwrap();
+        import(&conn, parse(&json).unwrap()).unwrap();
+        let all = repo::list_connections(&conn).unwrap();
+        let bastion = all.iter().find(|c| c.name == "bastion").unwrap();
+        let target = all.iter().find(|c| c.name == "target").unwrap();
+        assert_eq!(target.jump_host_id.as_deref(), Some(bastion.id.as_str()));
+        assert_eq!(bastion.jump_host_id, None);
+
+        // A dangling or looping reference is dropped, not fatal.
+        let json = r#"{"format":"nightprowl-connections","version":1,"exportedAt":0,"folders":[],
+            "connections":[
+              {"id":"a","name":"a","protocol":"ssh","host":"h","port":22,"authMethod":"agent","jumpHostId":"b"},
+              {"id":"b","name":"b","protocol":"ssh","host":"h","port":22,"authMethod":"agent","jumpHostId":"a"},
+              {"id":"c","name":"c","protocol":"ssh","host":"h","port":22,"authMethod":"agent","jumpHostId":"zz"}]}"#;
+        let s = import(&conn, parse(json).unwrap()).unwrap();
+        assert_eq!(s.connections, 3);
+        let linked = repo::list_connections(&conn)
+            .unwrap()
+            .iter()
+            .filter(|c| ["a", "b", "c"].contains(&c.name.as_str()) && c.jump_host_id.is_some())
+            .count();
+        assert_eq!(linked, 1);
     }
 }

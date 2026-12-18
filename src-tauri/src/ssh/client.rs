@@ -1,6 +1,10 @@
 //! SSH connect and user authentication on russh. The server's host key is checked
 //! against the known_hosts store inside the handshake; unknown or changed keys are put
 //! to the user through `HostKeyGate::ask` and rejected unless the user accepts.
+//!
+//! Through jump hosts (ProxyJump), each hop is a full SSH connection of its own, opened
+//! inside a `direct-tcpip` channel of the hop before it, with its own host-key check and
+//! authentication; a hop only ever carries the next hop's encrypted stream.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -117,6 +121,8 @@ pub struct HostKeyRequest {
     pub algorithm: String,
     pub fingerprint: String,
     pub known_fingerprints: Vec<String>,
+    /// Set when this server is a jump host on the way: its saved connection's name.
+    pub jump_host: Option<String>,
 }
 
 pub type AskFn = dyn Fn(HostKeyRequest) -> oneshot::Receiver<bool> + Send + Sync;
@@ -130,6 +136,8 @@ pub struct HostKeyGate {
     /// Shows the prompt; the receiver yields the user's answer. A dropped sender means
     /// "reject".
     pub ask: Box<AskFn>,
+    /// The connection name, when this server is a jump host on the way.
+    jump_host: Option<String>,
     /// Set when the key was rejected, to explain the handshake failure.
     rejection: Mutex<Option<SessionError>>,
     /// Fingerprint of the key the server presented, for the info panel.
@@ -150,9 +158,16 @@ impl HostKeyGate {
             port,
             profile,
             ask,
+            jump_host: None,
             rejection: Mutex::new(None),
             presented: Mutex::new(None),
         }
+    }
+
+    /// Marks this server as the jump host `name`, for the prompt.
+    pub fn for_jump_host(mut self, name: &str) -> Self {
+        self.jump_host = Some(name.to_owned());
+        self
     }
 
     fn presented_fingerprint(&self) -> Option<String> {
@@ -217,6 +232,7 @@ impl HostKeyGate {
             algorithm: key.algorithm().to_string(),
             fingerprint: fingerprint.clone(),
             known_fingerprints,
+            jump_host: self.jump_host.clone(),
         });
         let accepted = matches!(
             tokio::time::timeout(HOST_KEY_PROMPT_TIMEOUT, rx).await,
@@ -316,12 +332,21 @@ fn network_error(e: impl std::fmt::Display) -> SessionError {
     SessionError::new("network", e.to_string())
 }
 
-/// Opens TCP, runs the key exchange (with host-key verification) and returns the
-/// unauthenticated handle. `x11` is set when the session will request X11 forwarding.
+/// An authenticated jump host the next connection goes through.
+pub struct Via<'a> {
+    pub handle: &'a Handle<ClientHandler>,
+    /// The jump host's connection name, for messages.
+    pub name: &'a str,
+}
+
+/// Opens TCP (or a `direct-tcpip` channel through `via`), runs the key exchange (with
+/// host-key verification) and returns the unauthenticated handle. `x11` is set when the
+/// session will request X11 forwarding.
 pub async fn connect(
     conn: &Connection,
     gate: Arc<HostKeyGate>,
     x11: Option<Arc<X11Forward>>,
+    via: Option<Via<'_>>,
 ) -> Result<Connected, SessionError> {
     let known_types =
         known_hosts::known_key_types(&gate.db, &conn.host, conn.port).map_err(|e| {
@@ -339,25 +364,6 @@ pub async fn connect(
         ..Default::default()
     });
 
-    let socket = tokio::time::timeout(
-        TCP_CONNECT_TIMEOUT,
-        tokio::net::TcpStream::connect((conn.host.as_str(), conn.port)),
-    )
-    .await
-    .map_err(|_| {
-        network_error(format!(
-            "timed out connecting to {}:{}",
-            conn.host, conn.port
-        ))
-    })?
-    .map_err(|e| {
-        network_error(format!(
-            "could not connect to {}:{}: {e}",
-            conn.host, conn.port
-        ))
-    })?;
-    let _ = socket.set_nodelay(true);
-
     let algorithms = Arc::new(Mutex::new(None));
     let handler = ClientHandler {
         gate: gate.clone(),
@@ -365,12 +371,65 @@ pub async fn connect(
         algorithms: algorithms.clone(),
         x11,
     };
-    let handle = match tokio::time::timeout(
-        HANDSHAKE_TIMEOUT,
-        client::connect_stream(config, socket, handler),
-    )
-    .await
-    {
+    let handshake = match via {
+        None => {
+            let socket = tokio::time::timeout(
+                TCP_CONNECT_TIMEOUT,
+                tokio::net::TcpStream::connect((conn.host.as_str(), conn.port)),
+            )
+            .await
+            .map_err(|_| {
+                network_error(format!(
+                    "timed out connecting to {}:{}",
+                    conn.host, conn.port
+                ))
+            })?
+            .map_err(|e| {
+                network_error(format!(
+                    "could not connect to {}:{}: {e}",
+                    conn.host, conn.port
+                ))
+            })?;
+            let _ = socket.set_nodelay(true);
+            tokio::time::timeout(
+                HANDSHAKE_TIMEOUT,
+                client::connect_stream(config, socket, handler),
+            )
+            .await
+        }
+        Some(via) => {
+            // The jump host makes the TCP connection; the originator address is not
+            // meaningful for a client and is sent as the unspecified address.
+            let channel = tokio::time::timeout(
+                TCP_CONNECT_TIMEOUT,
+                via.handle.channel_open_direct_tcpip(
+                    conn.host.as_str(),
+                    u32::from(conn.port),
+                    "0.0.0.0",
+                    0,
+                ),
+            )
+            .await
+            .map_err(|_| {
+                network_error(format!(
+                    "timed out connecting to {}:{} through jump host '{}'",
+                    conn.host, conn.port, via.name
+                ))
+            })?
+            .map_err(|e| {
+                network_error(format!(
+                    "jump host '{}' could not connect to {}:{}: {e}",
+                    via.name, conn.host, conn.port
+                ))
+            })?;
+            tokio::time::timeout(
+                HANDSHAKE_TIMEOUT,
+                client::connect_stream(config, channel.into_stream(), handler),
+            )
+            .await
+        }
+    };
+    let handle = match handshake {
         Ok(Ok(h)) => h,
         Ok(Err(e)) => {
             return Err(gate.take_rejection().unwrap_or_else(|| match e {

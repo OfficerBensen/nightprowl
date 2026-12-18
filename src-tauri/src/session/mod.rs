@@ -4,6 +4,8 @@
 //! before the session starts):
 //! - `session:{id}:status`  — `SessionStatus`
 //! - `session:{id}:hostkey` — `HostKeyRequest`, answered with `answer_host_key`
+//! - `session:{id}:secret`  — `SecretRequest`: a jump host needs a password, passphrase or
+//!   PIN; answered with `answer_secret` (the secret goes straight back, nothing keeps it)
 //! - `session:{id}:data`    — terminal output as a UTF-8 string (SSH)
 //!
 //! RDP and VNC sessions (see rdp/, vnc/) use the same status and host-key events (the
@@ -31,7 +33,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::db::Db;
-use crate::db::models::Connection;
+use crate::db::models::{AuthMethod, Connection};
 use crate::error::{AppError, AppResult};
 use crate::rdp::{self, RdpCmd, RdpInfo, RdpParams, input::InputEvent};
 use crate::smartcard::{self, CardManager};
@@ -71,6 +73,9 @@ pub enum SessionStatus {
         rdp: Option<Box<RdpInfo>>,
         /// VNC only.
         vnc: Option<Box<VncInfo>>,
+        /// SSH only: the jump hosts on the way, outermost first.
+        #[serde(skip_serializing_if = "Vec::is_empty", default)]
+        jump_hosts: Vec<JumpHostInfo>,
     },
     #[serde(rename_all = "camelCase")]
     Closed {
@@ -79,6 +84,29 @@ pub enum SessionStatus {
     Error {
         error: SessionError,
     },
+}
+
+/// A jump host the session went through, for the info panel.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JumpHostInfo {
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub algorithms: Option<NegotiatedAlgorithms>,
+}
+
+/// What the user is asked when a jump host needs a secret that is not stored (or was wrong).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretRequest {
+    /// "password", "passphrase" or "pin".
+    pub kind: &'static str,
+    /// The jump host's connection name.
+    pub connection_name: String,
+    pub host: String,
+    /// Why it is asked again (the last one was rejected).
+    pub message: Option<String>,
 }
 
 enum SessionCmd {
@@ -94,6 +122,8 @@ pub enum AttachReply {
 }
 
 pub(crate) type HostKeyReply = Arc<Mutex<Option<oneshot::Sender<bool>>>>;
+/// The pending jump-host secret question; `None` sent (or the sender dropped) means cancel.
+type SecretReply = Arc<Mutex<Option<oneshot::Sender<Option<Zeroizing<String>>>>>>;
 /// The authenticated SSH connection, set while the session is connected.
 type HandleSlot = Arc<Mutex<Option<Arc<Handle<ClientHandler>>>>>;
 /// The session's SFTP channel, opened on first use.
@@ -120,6 +150,7 @@ enum Control {
 struct SessionEntry {
     control: Control,
     host_key_reply: HostKeyReply,
+    secret_reply: SecretReply,
 }
 
 #[derive(Default)]
@@ -137,6 +168,14 @@ pub struct OpenParams {
     pub secret: Option<Zeroizing<String>>,
     pub cols: u32,
     pub rows: u32,
+    /// The jump hosts to go through, outermost first (see `repo::jump_chain`).
+    pub jump_hosts: Vec<JumpHop>,
+}
+
+/// One jump host and its stored secret, if any.
+pub struct JumpHop {
+    pub connection: Connection,
+    pub secret: Option<Zeroizing<String>>,
 }
 
 fn lock_err() -> AppError {
@@ -164,8 +203,9 @@ impl SessionManager {
         &self.xserver
     }
 
-    fn register(&self, id: Uuid, control: Control) -> AppResult<HostKeyReply> {
+    fn register(&self, id: Uuid, control: Control) -> AppResult<(HostKeyReply, SecretReply)> {
         let host_key_reply: HostKeyReply = Arc::new(Mutex::new(None));
+        let secret_reply: SecretReply = Arc::new(Mutex::new(None));
         let mut map = self.sessions.lock().map_err(|_| lock_err())?;
         if map.contains_key(&id) {
             return Err(AppError::InvalidInput(
@@ -177,9 +217,10 @@ impl SessionManager {
             SessionEntry {
                 control,
                 host_key_reply: host_key_reply.clone(),
+                secret_reply: secret_reply.clone(),
             },
         );
-        Ok(host_key_reply)
+        Ok((host_key_reply, secret_reply))
     }
 
     /// Registers the session and starts its task. Returns immediately; progress is
@@ -196,7 +237,7 @@ impl SessionManager {
         };
         let (tx, rx) = mpsc::unbounded_channel();
         let handle: HandleSlot = Arc::new(Mutex::new(None));
-        let host_key_reply = self.register(
+        let (host_key_reply, secret_reply) = self.register(
             params.id,
             Control::Ssh {
                 tx,
@@ -215,7 +256,10 @@ impl SessionManager {
                 cards,
                 xserver,
                 rx,
-                host_key_reply,
+                Replies {
+                    host_key: host_key_reply,
+                    secret: secret_reply,
+                },
                 handle,
             )
             .await;
@@ -232,7 +276,7 @@ impl SessionManager {
         params: RdpParams,
     ) -> AppResult<()> {
         let (tx, rx) = mpsc::unbounded_channel();
-        let host_key_reply = self.register(params.id, Control::Rdp { tx })?;
+        let (host_key_reply, _) = self.register(params.id, Control::Rdp { tx })?;
         let manager = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
             let id = params.id;
@@ -251,7 +295,7 @@ impl SessionManager {
         params: VncParams,
     ) -> AppResult<()> {
         let (tx, rx) = mpsc::unbounded_channel();
-        let host_key_reply = self.register(params.id, Control::Vnc { tx })?;
+        let (host_key_reply, _) = self.register(params.id, Control::Vnc { tx })?;
         let manager = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
             let id = params.id;
@@ -381,8 +425,11 @@ impl SessionManager {
     pub fn close(&self, id: Uuid) -> AppResult<()> {
         let map = self.sessions.lock().map_err(|_| lock_err())?;
         if let Some(entry) = map.get(&id) {
-            // Rejects a pending host-key prompt, then stops the task.
+            // Rejects a pending host-key or secret prompt, then stops the task.
             if let Ok(mut reply) = entry.host_key_reply.lock() {
+                reply.take();
+            }
+            if let Ok(mut reply) = entry.secret_reply.lock() {
                 reply.take();
             }
             match &entry.control {
@@ -412,6 +459,22 @@ impl SessionManager {
             .take()
             .ok_or_else(|| AppError::InvalidInput("no host key question is pending".into()))?;
         let _ = sender.send(accept);
+        Ok(())
+    }
+
+    /// Answers a jump host's secret question; `None` cancels the connection.
+    pub fn answer_secret(&self, id: Uuid, secret: Option<Zeroizing<String>>) -> AppResult<()> {
+        let map = self.sessions.lock().map_err(|_| lock_err())?;
+        let entry = map
+            .get(&id)
+            .ok_or_else(|| AppError::NotFound(format!("session {id}")))?;
+        let sender = entry
+            .secret_reply
+            .lock()
+            .map_err(|_| lock_err())?
+            .take()
+            .ok_or_else(|| AppError::InvalidInput("no secret question is pending".into()))?;
+        let _ = sender.send(secret.filter(|s| !s.is_empty()));
         Ok(())
     }
 
@@ -502,6 +565,143 @@ impl Emitter {
         }
         rx
     }
+
+    /// Asks for a jump host's secret and waits for the answer (None: cancelled).
+    async fn ask_secret(
+        &self,
+        reply: &SecretReply,
+        req: &SecretRequest,
+    ) -> Option<Zeroizing<String>> {
+        let (tx, rx) = oneshot::channel();
+        if let Ok(mut slot) = reply.lock() {
+            *slot = Some(tx);
+        }
+        match serde_json::to_value(req) {
+            Ok(v) => self.events.emit(&format!("session:{}:secret", self.id), v),
+            Err(e) => {
+                tracing::error!(error = %e, "could not serialize secret request");
+                return None;
+            }
+        }
+        tokio::time::timeout(SECRET_PROMPT_TIMEOUT, rx)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .flatten()
+    }
+}
+
+/// How long a jump host's secret prompt waits for the user.
+const SECRET_PROMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// Prompts for one jump host's secret before giving up.
+const MAX_SECRET_PROMPTS: usize = 3;
+
+/// The answer slots of an SSH session's prompts.
+struct Replies {
+    host_key: HostKeyReply,
+    secret: SecretReply,
+}
+
+/// The kind of secret to ask for after a jump host's authentication failed this way, if
+/// asking can help.
+fn secret_kind(error: &SessionError, auth: AuthMethod) -> Option<&'static str> {
+    match (error.kind, auth) {
+        ("secret_required" | "auth_failed", AuthMethod::Password) => Some("password"),
+        ("passphrase_required", AuthMethod::Key) => Some("passphrase"),
+        ("pin_required" | "pin_incorrect", AuthMethod::SmartCard) => Some("pin"),
+        _ => None,
+    }
+}
+
+/// A jump host's failure as the session reports it: named, and never a kind that would
+/// make the tab ask for the target's own password.
+fn jump_error(name: &str, e: SessionError) -> SessionError {
+    let kind = match e.kind {
+        "network" | "host_key_rejected" | "negotiation" => e.kind,
+        _ => "jump_host",
+    };
+    SessionError::new(kind, format!("jump host '{name}': {}", e.message))
+}
+
+/// Connects to and authenticates one jump host, through `via` when it is not the first.
+async fn open_hop(
+    emit: &Arc<Emitter>,
+    db: &Arc<Db>,
+    replies: &Replies,
+    cards: &CardAuth,
+    hop: JumpHop,
+    via: Option<client::Via<'_>>,
+) -> Result<(Handle<ClientHandler>, JumpHostInfo), SessionError> {
+    let JumpHop {
+        connection: conn,
+        secret,
+    } = hop;
+    let ask_emit = emit.clone();
+    let reply = replies.host_key.clone();
+    let gate = HostKeyGate::new(
+        db.clone(),
+        conn.host.clone(),
+        conn.port,
+        conn.crypto_profile,
+        Box::new(move |req: client::HostKeyRequest| ask_emit.ask_host_key(&reply, &req)),
+    )
+    .for_jump_host(&conn.name);
+    let mut connected = client::connect(&conn, Arc::new(gate), None, via)
+        .await
+        .map_err(|e| jump_error(&conn.name, e))?;
+    emit.status(&SessionStatus::Authenticating);
+
+    let mut secret = secret;
+    let mut prompts = 0;
+    loop {
+        let err =
+            match client::authenticate(&mut connected.handle, &conn, secret.take(), cards).await {
+                Ok(()) => break,
+                Err(e) => e,
+            };
+        let Some(kind) =
+            secret_kind(&err, conn.auth_method).filter(|_| prompts < MAX_SECRET_PROMPTS)
+        else {
+            return Err(jump_error(&conn.name, err));
+        };
+        // A first "required" needs no explanation; a rejected one does.
+        let message =
+            (!matches!(err.kind, "secret_required" | "pin_required")).then(|| err.message.clone());
+        prompts += 1;
+        let req = SecretRequest {
+            kind,
+            connection_name: conn.name.clone(),
+            host: conn.host.clone(),
+            message,
+        };
+        match emit.ask_secret(&replies.secret, &req).await {
+            Some(s) => secret = Some(s),
+            None => {
+                return Err(SessionError::new(
+                    "jump_host",
+                    format!("signing in to jump host '{}' was cancelled", conn.name),
+                ));
+            }
+        }
+    }
+    if let Some(a) = &connected.algorithms {
+        tracing::info!(
+            jump_host = %conn.id,
+            kex = %a.kex,
+            host_key = %a.host_key,
+            cipher = %a.cipher_client_to_server,
+            strict_kex = a.strict_kex,
+            profile = a.profile.as_str(),
+            "jump host connected"
+        );
+    }
+    let info = JumpHostInfo {
+        name: conn.name.clone(),
+        host: conn.host.clone(),
+        port: conn.port,
+        algorithms: connected.algorithms.clone(),
+    };
+    Ok((connected.handle, info))
 }
 
 /// The X11 forwarding target: `DISPLAY` when set, else the bundled X server (Windows
@@ -525,7 +725,7 @@ async fn run_ssh(
     cards: CardAuth,
     xserver: Arc<BundledXServer>,
     mut rx: mpsc::UnboundedReceiver<SessionCmd>,
-    host_key_reply: HostKeyReply,
+    replies: Replies,
     handle_slot: HandleSlot,
 ) {
     let OpenParams {
@@ -534,16 +734,25 @@ async fn run_ssh(
         secret,
         cols,
         rows,
+        jump_hosts,
     } = params;
     let emit = Arc::new(Emitter { events, id });
     emit.status(&SessionStatus::Connecting);
-    tracing::info!(session = %id, connection = %conn.id, host = %conn.host, port = conn.port, "ssh connecting");
+    tracing::info!(
+        session = %id,
+        connection = %conn.id,
+        host = %conn.host,
+        port = conn.port,
+        jump_hosts = jump_hosts.len(),
+        "ssh connecting"
+    );
 
     let ask_emit = emit.clone();
+    let host_key_reply = replies.host_key.clone();
     let ask =
         Box::new(move |req: client::HostKeyRequest| ask_emit.ask_host_key(&host_key_reply, &req));
     let gate = Arc::new(HostKeyGate::new(
-        db,
+        db.clone(),
         conn.host.clone(),
         conn.port,
         conn.crypto_profile,
@@ -568,9 +777,29 @@ async fn run_ssh(
     };
 
     // The user may close the tab while we connect; watch for that.
+    // Jump hosts stay connected for as long as the session: each carries the next.
+    let mut hops: Vec<Handle<ClientHandler>> = Vec::new();
+    let mut hop_info: Vec<JumpHostInfo> = Vec::new();
     let connect =
         async {
-            let mut connected = client::connect(&conn, gate, x11.clone()).await?;
+            for hop in jump_hosts {
+                let name = hop.connection.name.clone();
+                let via = hops.last().zip(hop_info.last()).map(|(h, i)| client::Via {
+                    handle: h,
+                    name: &i.name,
+                });
+                emit.status(&SessionStatus::Connecting);
+                let (handle, info) = open_hop(&emit, &db, &replies, &cards, hop, via).await?;
+                tracing::debug!(jump_host = %name, "jump host ready");
+                hops.push(handle);
+                hop_info.push(info);
+            }
+            emit.status(&SessionStatus::Connecting);
+            let via = hops.last().zip(hop_info.last()).map(|(h, i)| client::Via {
+                handle: h,
+                name: &i.name,
+            });
+            let mut connected = client::connect(&conn, gate, x11.clone(), via).await?;
             emit.status(&SessionStatus::Authenticating);
             client::authenticate(&mut connected.handle, &conn, secret, &cards).await?;
             let mut channel = connected.handle.channel_open_session().await.map_err(|e| {
@@ -639,6 +868,7 @@ async fn run_ssh(
         algorithms,
         rdp: None,
         vnc: None,
+        jump_hosts: hop_info,
     });
 
     if let Some(note) = x11_note {
@@ -678,6 +908,10 @@ async fn run_ssh(
         slot.take();
     }
     let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
+    // Innermost first: each jump host carried the one after it.
+    for hop in hops.into_iter().rev() {
+        let _ = hop.disconnect(Disconnect::ByApplication, "", "en").await;
+    }
     tracing::info!(session = %id, ?exit_status, "ssh disconnected");
     emit.status(&SessionStatus::Closed { exit_status });
 }
@@ -756,6 +990,44 @@ mod tests {
         assert!(matches!(m.input(id, vec![1]), Err(AppError::NotFound(_))));
         assert!(m.close(id).is_ok());
         assert!(m.answer_host_key(id, true).is_err());
+    }
+
+    #[test]
+    fn jump_host_prompts_match_the_auth_method() {
+        let e = |kind| SessionError::new(kind, "x");
+        assert_eq!(
+            secret_kind(&e("secret_required"), AuthMethod::Password),
+            Some("password")
+        );
+        assert_eq!(
+            secret_kind(&e("auth_failed"), AuthMethod::Password),
+            Some("password")
+        );
+        assert_eq!(
+            secret_kind(&e("passphrase_required"), AuthMethod::Key),
+            Some("passphrase")
+        );
+        assert_eq!(
+            secret_kind(&e("pin_incorrect"), AuthMethod::SmartCard),
+            Some("pin")
+        );
+        // Asking again cannot fix a rejected agent key or a locked card.
+        assert_eq!(secret_kind(&e("auth_failed"), AuthMethod::Agent), None);
+        assert_eq!(secret_kind(&e("pin_locked"), AuthMethod::SmartCard), None);
+    }
+
+    #[test]
+    fn jump_host_errors_never_ask_for_the_target_password() {
+        let e = jump_error(
+            "bastion",
+            SessionError::new("secret_required", "enter the password"),
+        );
+        assert_eq!(e.kind, "jump_host");
+        assert_eq!(e.message, "jump host 'bastion': enter the password");
+        assert_eq!(
+            jump_error("b", SessionError::new("network", "down")).kind,
+            "network"
+        );
     }
 
     #[test]

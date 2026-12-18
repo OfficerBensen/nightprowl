@@ -263,6 +263,8 @@ label.check input { width: auto; margin-top: 2px; accent-color: var(--accent); }
 }
 .session-info dt { color: var(--muted); }
 .session-info dd { margin: 0; font-family: var(--mono); }
+.session-info .session-info-heading { grid-column: 1 / -1; color: var(--text); font-weight: 600; margin-top: 4px; }
+.session-info .session-info-heading:first-child { margin-top: 0; }
 .warn-text { color: var(--warn); font-family: system-ui, sans-serif; }
 .terminal-wrap { position: relative; flex: 1; min-height: 0; background: var(--bg); }
 .terminal-host { position: absolute; inset: 6px 4px 4px 10px; }

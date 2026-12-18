@@ -485,6 +485,7 @@ pub async fn run(
         algorithms: None,
         rdp: Some(Box::new(info.clone())),
         vnc: None,
+        jump_hosts: Vec::new(),
     });
 
     let outcome = active_session(

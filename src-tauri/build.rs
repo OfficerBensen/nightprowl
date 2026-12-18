@@ -28,6 +28,7 @@ const COMMANDS: &[&str] = &[
     "session_resize",
     "close_session",
     "answer_host_key",
+    "answer_secret",
     "list_known_hosts",
     "remove_known_host",
     "open_external_url",

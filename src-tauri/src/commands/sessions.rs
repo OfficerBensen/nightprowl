@@ -22,7 +22,7 @@ use crate::error::{AppError, AppResult};
 use crate::rdp::input::{InputEvent, MAX_EVENTS};
 use crate::rdp::{RdpInfo, RdpParams, clamp_desktop_size};
 use crate::secrets::connection_account;
-use crate::session::{AttachReply, EventSink, OpenParams};
+use crate::session::{AttachReply, EventSink, JumpHop, OpenParams};
 use crate::vnc::input::{InputEvent as VncInputEvent, MAX_EVENTS as VNC_MAX_EVENTS};
 use crate::vnc::{self, VncParams};
 
@@ -59,6 +59,19 @@ pub async fn open_ssh_session(
         )));
     }
     let secret = resolve_secret(&state, &connection, secret_ref.is_some(), secret)?;
+    // Each jump host signs in with its own stored secret; a missing one is asked for
+    // during the connection (`answer_secret`).
+    let chain = repo::jump_chain(&*state.db.lock()?, &connection)?;
+    let jump_hosts = chain
+        .into_iter()
+        .map(|(hop, hop_ref)| {
+            let secret = resolve_secret(&state, &hop, hop_ref.is_some(), None)?;
+            Ok(JumpHop {
+                connection: hop,
+                secret,
+            })
+        })
+        .collect::<AppResult<Vec<_>>>()?;
     let events: Arc<dyn EventSink> = Arc::new(app);
     state.sessions.open_ssh(
         events,
@@ -69,6 +82,7 @@ pub async fn open_ssh_session(
             secret,
             cols,
             rows,
+            jump_hosts,
         },
     )
 }
@@ -480,6 +494,17 @@ pub fn answer_host_key(
     state
         .sessions
         .answer_host_key(parse_id(&session_id)?, accept)
+}
+
+/// Answers a jump host's password, passphrase or PIN question (`session:{id}:secret`);
+/// no secret cancels the connection. The secret is used for that sign-in only.
+#[tauri::command]
+pub fn answer_secret(
+    state: State<'_, AppState>,
+    session_id: String,
+    secret: Option<Zeroizing<String>>,
+) -> AppResult<()> {
+    state.sessions.answer_secret(parse_id(&session_id)?, secret)
 }
 
 /// Opens an http(s) link from the terminal in the system browser.

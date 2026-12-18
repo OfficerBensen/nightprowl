@@ -20,21 +20,31 @@ export function HostKeyDialog({
   noun?: "host key" | "certificate";
 }) {
   const changed = request.status === "changed";
+  /** Jump hosts are named, so it is clear which hop of the way is asking. */
+  const server = request.jumpHost
+    ? `jump host "${request.jumpHost}" (${request.host}:${request.port})`
+    : `${request.host}:${request.port}`;
   // A changed key needs an explicit acknowledgement before it can replace the trusted one.
   const [verified, setVerified] = useState(false);
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="hostkey-title">
       <div className={`dialog ${changed ? "dialog-danger" : ""}`}>
-        <h3 id="hostkey-title">{changed ? `${noun === "certificate" ? "Certificate" : "Host key"} has changed` : "Unknown host"}</h3>
+        <h3 id="hostkey-title">
+          {changed
+            ? `${noun === "certificate" ? "Certificate" : "Host key"} has changed`
+            : request.jumpHost
+              ? "Unknown jump host"
+              : "Unknown host"}
+        </h3>
         {changed ? (
           <p className="error">
-            The {noun} presented by {request.host}:{request.port} does not match the trusted {noun}. This can mean someone
+            The {noun} presented by {server} does not match the trusted {noun}. This can mean someone
             is intercepting the connection, or the server was reinstalled. Only continue if you have confirmed the new
             fingerprint with the server's administrator.
           </p>
         ) : (
           <p>
-            This is the first connection to {request.host}:{request.port}. Check that the fingerprint matches the
+            This is the first connection to {server}. Check that the fingerprint matches the
             server's before trusting it.
           </p>
         )}
@@ -91,6 +101,8 @@ export function HostKeyDialog({
 export function SecretDialog(props: {
   kind: SecretKind;
   message: string | null;
+  /** Names who is asking when it is not the connection itself (a jump host). */
+  title?: string;
   onSubmit: (secret: string) => void;
   onCancel: () => void;
 }) {
@@ -108,7 +120,7 @@ export function SecretDialog(props: {
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="secret-title">
       <form className="dialog" onSubmit={submit} autoComplete="off">
-        <h3 id="secret-title">{label}</h3>
+        <h3 id="secret-title">{props.title ?? label}</h3>
         {props.message && <p className="muted">{props.message}</p>}
         <input
           type="password"

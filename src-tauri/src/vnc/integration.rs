@@ -43,6 +43,7 @@ fn connection(port: u16, profile: CryptoProfile) -> Connection {
         x11_forwarding: false,
         shared_clipboard: false,
         desktop_scaling: crate::db::models::DesktopScaling::Fit,
+        jump_host_id: None,
         has_secret: true,
         created_at: 0,
         updated_at: 0,

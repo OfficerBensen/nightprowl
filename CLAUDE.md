@@ -109,6 +109,7 @@ Show the negotiated algorithms in the session tab's info panel.
 - VNC requires VeNCrypt with an X.509 subtype by default; anonymous TLS is never used. Plain VNC auth or no auth only with the connection's Legacy profile ("Allow unencrypted"), which shows a warning in the editor and a "Not encrypted" badge on the tab.
 
 \- SFTP operations run on a separate SSH channel so transfers never block the terminal.
+- SSH jump hosts (ProxyJump): an SSH/SFTP connection's jump_host_id names another saved SSH connection, which may have its own (repo::jump_chain refuses loops and more than 8 hops; deleting a jump host or making it non-SSH lets its users connect directly; import relinks them by export id). Each hop is a full SSH connection inside a direct-tcpip channel of the one before (ssh/client.rs, session/mod.rs), with its own crypto profile, host-key check (the prompt names the jump host) and auth with its own stored secret. A missing or rejected hop secret is asked for mid-connection (session:{id}:secret, answer_secret) and goes straight back to the backend; the frontend keeps none. Hop errors use kind "jump_host" so the tab never asks for the target's password instead. RDP/VNC do not use jump hosts yet (that comes with port forwarding).
 
 \- All Tauri commands return Result<T, AppError> with a serializable error type; no unwrap/expect outside tests.
 
@@ -164,7 +165,7 @@ All of these are planned for 0.3.0. Tick each one off here when it lands.
 
 \- \[x] Pop-out windows remember their size and position per connection
 
-\- \[ ] SSH jump hosts (ProxyJump), with host-key checks on every hop
+\- \[x] SSH jump hosts (ProxyJump), with host-key checks on every hop
 
 \- \[ ] SSH port forwarding (local, remote, SOCKS), saved per connection
 

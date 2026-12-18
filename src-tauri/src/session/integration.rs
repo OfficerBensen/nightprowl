@@ -87,6 +87,7 @@ pub(crate) fn connection(profile: CryptoProfile) -> Connection {
         x11_forwarding: false,
         shared_clipboard: false,
         desktop_scaling: crate::db::models::DesktopScaling::Fit,
+        jump_host_id: None,
         has_secret: true,
         created_at: 0,
         updated_at: 0,
@@ -118,6 +119,7 @@ async fn shell_round_trip(profile: CryptoProfile) {
                 secret: Some(Zeroizing::new("nightprowl".into())),
                 cols: 80,
                 rows: 24,
+                jump_hosts: Vec::new(),
             },
         )
         .unwrap();
@@ -159,6 +161,7 @@ async fn shell_round_trip(profile: CryptoProfile) {
                 secret: Some(Zeroizing::new("nightprowl".into())),
                 cols: 80,
                 rows: 24,
+                jump_hosts: Vec::new(),
             },
         )
         .unwrap();
@@ -196,6 +199,7 @@ async fn integration_rejected_host_key_fails() {
                 secret: Some(Zeroizing::new("nightprowl".into())),
                 cols: 80,
                 rows: 24,
+                jump_hosts: Vec::new(),
             },
         )
         .unwrap();
@@ -225,6 +229,7 @@ async fn open_once(
                 secret: Some(Zeroizing::new("nightprowl".into())),
                 cols: 80,
                 rows: 24,
+                jump_hosts: Vec::new(),
             },
         )
         .unwrap();
@@ -369,6 +374,7 @@ async fn integration_legacy_server_needs_legacy_profile() {
                     secret: Some(Zeroizing::new("nightprowl".into())),
                     cols: 80,
                     rows: 24,
+                    jump_hosts: Vec::new(),
                 },
             )
             .unwrap();
@@ -394,6 +400,7 @@ async fn integration_legacy_server_needs_legacy_profile() {
                 secret: Some(Zeroizing::new("nightprowl".into())),
                 cols: 80,
                 rows: 24,
+                jump_hosts: Vec::new(),
             },
         )
         .unwrap();
@@ -452,6 +459,7 @@ async fn integration_x11_to_bundled_xserver() {
                 secret: Some(Zeroizing::new("nightprowl".into())),
                 cols: 80,
                 rows: 24,
+                jump_hosts: Vec::new(),
             },
         )
         .unwrap();
@@ -477,4 +485,108 @@ async fn integration_x11_to_bundled_xserver() {
         "the X client did not reach the display: {}",
         capture.output()
     );
+}
+
+/// Through a jump host: the container is the jump host (no saved password, so it is asked
+/// for), and the target is its own sshd as seen from inside it. Each hop has its own host-key
+/// prompt, named for the jump host.
+#[tokio::test]
+#[ignore = "needs the local OpenSSH container (tests/sshd)"]
+async fn integration_jump_host() {
+    let manager = Arc::new(SessionManager::default());
+    let capture = Arc::new(Capture::default());
+    let db = Arc::new(Db::open_in_memory().unwrap());
+    let id = Uuid::new_v4();
+    let mut jump = connection(CryptoProfile::Modern);
+    jump.id = "jump".into();
+    jump.name = "bastion".into();
+    let mut target = connection(CryptoProfile::Modern);
+    target.port = 22;
+    manager
+        .open_ssh(
+            capture.clone(),
+            db.clone(),
+            OpenParams {
+                id,
+                connection: target,
+                secret: Some(Zeroizing::new("nightprowl".into())),
+                cols: 80,
+                rows: 24,
+                jump_hosts: vec![super::JumpHop {
+                    connection: jump,
+                    secret: None,
+                }],
+            },
+        )
+        .unwrap();
+
+    let prompts = |c: &Capture| -> Vec<serde_json::Value> {
+        c.events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(n, _)| n.ends_with(":hostkey") || n.ends_with(":secret"))
+            .map(|(_, v)| v.clone())
+            .collect()
+    };
+    assert!(wait_for(&capture, |c| prompts(c).len() == 1).await);
+    assert_eq!(prompts(&capture)[0]["jumpHost"], "bastion");
+    assert_eq!(prompts(&capture)[0]["port"], 2222);
+    manager.answer_host_key(id, true).unwrap();
+
+    assert!(
+        wait_for(&capture, |c| prompts(c).len() == 2).await,
+        "{:?}",
+        capture.events.lock().unwrap()
+    );
+    assert_eq!(prompts(&capture)[1]["kind"], "password");
+    assert_eq!(prompts(&capture)[1]["connectionName"], "bastion");
+    // A wrong password is asked for again, with the reason.
+    manager
+        .answer_secret(id, Some(Zeroizing::new("wrong".into())))
+        .unwrap();
+    assert!(
+        wait_for(&capture, |c| prompts(c).len() == 3).await,
+        "{:?}",
+        capture.events.lock().unwrap()
+    );
+    assert!(prompts(&capture)[2]["message"].is_string());
+    manager
+        .answer_secret(id, Some(Zeroizing::new("nightprowl".into())))
+        .unwrap();
+
+    assert!(
+        wait_for(&capture, |c| prompts(c).len() == 4).await,
+        "{:?}",
+        capture.events.lock().unwrap()
+    );
+    let target_prompt = &prompts(&capture)[3];
+    assert_eq!(target_prompt["port"], 22);
+    assert!(target_prompt["jumpHost"].is_null());
+    manager.answer_host_key(id, true).unwrap();
+
+    assert!(
+        wait_for(&capture, |c| c.states().iter().any(|s| s == "connected")).await,
+        "not connected: {:?}",
+        capture.events.lock().unwrap()
+    );
+    let status = capture.last_status();
+    assert_eq!(status["jumpHosts"][0]["name"], "bastion");
+    assert!(status["jumpHosts"][0]["algorithms"]["kex"].is_string());
+
+    manager.input(id, b"echo np-$((40+2))\n".to_vec()).unwrap();
+    assert!(wait_for(&capture, |c| c.output().contains("np-42")).await);
+    manager.close(id).unwrap();
+    assert!(wait_for(&capture, |c| c.states().iter().any(|s| s == "closed")).await);
+
+    // Each hop's key is pinned under its own host and port.
+    for port in [2222, 22] {
+        assert_eq!(
+            crate::db::known_hosts::known_key_types(&db, "127.0.0.1", port)
+                .unwrap()
+                .len(),
+            1,
+            "port {port}"
+        );
+    }
 }

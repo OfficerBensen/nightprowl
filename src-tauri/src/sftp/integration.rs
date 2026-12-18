@@ -47,6 +47,7 @@ async fn integration_sftp_round_trip() {
                 secret: Some(Zeroizing::new("nightprowl".into())),
                 cols: 80,
                 rows: 24,
+                jump_hosts: Vec::new(),
             },
         )
         .unwrap();

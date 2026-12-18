@@ -20,6 +20,8 @@ interface Props {
   /** null when creating a new connection. */
   connection: Connection | null;
   folders: Folder[];
+  /** Every saved connection, to choose a jump host from. */
+  connections: Connection[];
   defaultFolderId: string | null;
   onSaved: (c: Connection) => void | Promise<void>;
   onDeleted: () => void;
@@ -65,10 +67,11 @@ function toInput(c: Connection | null, folderId: string | null): ConnectionInput
       x11Forwarding: false,
       sharedClipboard: false,
       desktopScaling: "fit",
+      jumpHostId: null,
     };
   }
   const { name, protocol, host, port, username, authMethod, keyPath, folderId: f, tags, notes, cryptoProfile } = c;
-  const { x11Forwarding, sharedClipboard, desktopScaling } = c;
+  const { x11Forwarding, sharedClipboard, desktopScaling, jumpHostId } = c;
   return {
     name,
     protocol,
@@ -84,10 +87,26 @@ function toInput(c: Connection | null, folderId: string | null): ConnectionInput
     x11Forwarding,
     sharedClipboard,
     desktopScaling,
+    jumpHostId,
   };
 }
 
 const isSsh = (p: Protocol) => p === "ssh" || p === "sftp";
+
+/** SSH connections that can carry `selfId`: not itself, and not one that already goes through it
+ * (which would make a loop). The backend checks this again when saving. */
+function jumpHostOptions(connections: Connection[], selfId: string | null): Connection[] {
+  const byId = new Map(connections.map((c) => [c.id, c]));
+  const throughSelf = (c: Connection) => {
+    const seen = new Set<string>();
+    for (let cur: Connection | undefined = c; cur; cur = cur.jumpHostId ? byId.get(cur.jumpHostId) : undefined) {
+      if (cur.id === selfId || seen.has(cur.id)) return true;
+      seen.add(cur.id);
+    }
+    return false;
+  };
+  return connections.filter((c) => isSsh(c.protocol) && !(selfId !== null && throughSelf(c)));
+}
 
 const parseTags = (text: string) =>
   text
@@ -106,7 +125,7 @@ function isDirty(
   const base = toInput(saved, null);
   const fields: (keyof ConnectionInput)[] = [
     "name", "protocol", "host", "port", "username", "authMethod", "folderId", "notes", "cryptoProfile", "x11Forwarding",
-    "sharedClipboard", "desktopScaling",
+    "sharedClipboard", "desktopScaling", "jumpHostId",
   ];
   if (fields.some((k) => form[k] !== base[k])) return true;
   if (form.authMethod === "key" && (form.keyPath ?? "") !== (base.keyPath ?? "")) return true;
@@ -115,7 +134,7 @@ function isDirty(
 }
 
 export function ConnectionEditor(props: Props) {
-  const { connection, folders } = props;
+  const { connection, folders, connections } = props;
   const [form, setForm] = useState<ConnectionInput>(() => toInput(connection, props.defaultFolderId));
   const [tagText, setTagText] = useState(() => (connection?.tags ?? []).join(", "));
   // The secret lives here only until the form is submitted; it is then cleared.
@@ -384,6 +403,25 @@ export function ConnectionEditor(props: Props) {
                 </option>
               ))}
             </select>
+          </label>
+        )}
+
+        {isSsh(form.protocol) && (
+          <label className="span-2">
+            Jump host
+            <select value={form.jumpHostId ?? ""} onChange={(e) => set("jumpHostId", e.target.value || null)}>
+              <option value="">None (connect directly)</option>
+              {jumpHostOptions(connections, connection?.id ?? null).map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.username ? `${c.username}@` : ""}
+                  {c.host}:{c.port})
+                </option>
+              ))}
+            </select>
+            <span className="hint">
+              Connects through another saved SSH connection, like ProxyJump. Each jump host signs in with its own
+              settings and its host key is checked like any other; the host and port above are reached from it.
+            </span>
           </label>
         )}
 

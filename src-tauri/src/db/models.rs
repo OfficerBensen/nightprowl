@@ -11,6 +11,8 @@ pub const MAX_PATH_LEN: usize = 4096;
 pub const MAX_NOTES_LEN: usize = 10_000;
 pub const MAX_TAG_LEN: usize = 64;
 pub const MAX_TAGS: usize = 32;
+/// Most jump hosts in front of one connection.
+pub const MAX_JUMP_HOSTS: usize = 8;
 
 macro_rules! string_enum {
     ($(#[$meta:meta])* $name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
@@ -125,6 +127,8 @@ pub struct Connection {
     pub shared_clipboard: bool,
     /// RDP and VNC only: fit to the window or show 1:1 when the desktop opens.
     pub desktop_scaling: DesktopScaling,
+    /// SSH and SFTP only: the saved SSH connection to go through (ProxyJump).
+    pub jump_host_id: Option<String>,
     pub has_secret: bool,
     pub created_at: i64,
     pub updated_at: i64,
@@ -157,6 +161,12 @@ pub struct ConnectionInput {
     pub shared_clipboard: bool,
     #[serde(default = "default_scaling")]
     pub desktop_scaling: DesktopScaling,
+    #[serde(default)]
+    pub jump_host_id: Option<String>,
+    /// Only in export files: the connection's id there, which other connections'
+    /// `jump_host_id` refers to. Ignored when saving.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 fn default_profile() -> CryptoProfile {
@@ -184,6 +194,8 @@ impl From<&Connection> for ConnectionInput {
             x11_forwarding: c.x11_forwarding,
             shared_clipboard: c.shared_clipboard,
             desktop_scaling: c.desktop_scaling,
+            jump_host_id: c.jump_host_id.clone(),
+            id: None,
         }
     }
 }
@@ -316,6 +328,13 @@ impl ConnectionInput {
         if !matches!(self.protocol, Protocol::Rdp | Protocol::Vnc) {
             self.desktop_scaling = DesktopScaling::Fit;
         }
+        // Jump hosts carry SSH; RDP and VNC connect directly. Whether the jump host
+        // exists and makes no cycle is checked against the store (repo.rs).
+        self.jump_host_id = self
+            .jump_host_id
+            .map(|j| j.trim().to_owned())
+            .filter(|j| !j.is_empty() && matches!(self.protocol, Protocol::Ssh | Protocol::Sftp));
+        self.id = None;
 
         Ok(self)
     }
@@ -341,6 +360,8 @@ pub(crate) mod tests {
             x11_forwarding: false,
             shared_clipboard: false,
             desktop_scaling: DesktopScaling::Fit,
+            jump_host_id: None,
+            id: None,
         }
     }
 

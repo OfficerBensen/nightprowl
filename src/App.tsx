@@ -309,6 +309,7 @@ export default function App() {
               key={paneKey}
               connection={editing ?? null}
               folders={folders}
+              connections={connections}
               defaultFolderId={pane.folderId}
               onSaved={async (c) => {
                 await refresh();

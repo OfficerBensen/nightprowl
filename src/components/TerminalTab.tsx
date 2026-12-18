@@ -9,7 +9,9 @@ import {
   listenSession,
   type Connection,
   type HostKeyRequest,
+  type JumpHostInfo,
   type NegotiatedAlgorithms,
+  type SecretRequest,
   type SessionState,
   type SessionStatus,
 } from "../lib/ipc";
@@ -54,6 +56,9 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
   const [algorithms, setAlgorithms] = useState<NegotiatedAlgorithms | null>(null);
   const [hostKey, setHostKey] = useState<HostKeyRequest | null>(null);
   const [secretPrompt, setSecretPrompt] = useState<{ kind: SecretKind; message: string | null } | null>(null);
+  /** A jump host on the way needs a secret; answered straight to the backend. */
+  const [jumpSecret, setJumpSecret] = useState<SecretRequest | null>(null);
+  const [jumpHosts, setJumpHosts] = useState<JumpHostInfo[]>([]);
   const [showInfo, setShowInfo] = useState(false);
   /** Set while connected; the files panel uses it. */
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -84,8 +89,10 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
     endedRef.current = s.state === "closed" || s.state === "error";
     setSessionId(s.state === "connected" ? (sessionRef.current?.id ?? null) : null);
     if (s.state !== "hostKey") setHostKey(null);
+    if (s.state === "connected" || s.state === "closed" || s.state === "error") setJumpSecret(null);
     if (s.state === "connected") {
       setAlgorithms(s.algorithms);
+      setJumpHosts(s.jumpHosts ?? []);
       const term = termRef.current;
       const id = sessionRef.current?.id;
       if (term && id) {
@@ -121,7 +128,9 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
       if (!term) return;
       setSecretPrompt(null);
       setHostKey(null);
+      setJumpSecret(null);
       setAlgorithms(null);
+      setJumpHosts([]);
       applyStatus({ state: "connecting" });
       const id = crypto.randomUUID();
       const unlisten = await listenSession(id, {
@@ -131,6 +140,9 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
         },
         onHostKey: (req) => {
           if (sessionRef.current?.id === id) setHostKey(req);
+        },
+        onSecret: (req) => {
+          if (sessionRef.current?.id === id) setJumpSecret(req);
         },
       });
       if (gen !== genRef.current) {
@@ -267,6 +279,13 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
     applyStatus({ state: "closed", exitStatus: null });
   }
 
+  /** Sends a jump host's secret (or null to cancel) to the backend; nothing keeps it here. */
+  function answerJumpSecret(secret: string | null) {
+    const s = sessionRef.current;
+    setJumpSecret(null);
+    if (s) void ipc.answerSecret(s.id, secret).catch(() => undefined);
+  }
+
   function answerHostKey(accept: boolean) {
     const s = sessionRef.current;
     setHostKey(null);
@@ -290,6 +309,18 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
             title="This connection uses the Legacy crypto profile, which allows weak algorithms"
           >
             Legacy
+          </span>
+        )}
+        {connection.jumpHostId && (
+          <span
+            className="badge"
+            title={
+              jumpHosts.length > 0
+                ? `Through ${jumpHosts.map((j) => `${j.name} (${j.host}:${j.port})`).join(", then ")}`
+                : "Connects through a jump host"
+            }
+          >
+            {jumpHosts.length > 0 ? `via ${jumpHosts.map((j) => j.name).join(" → ")}` : "Jump host"}
           </span>
         )}
         <span className="muted">
@@ -322,9 +353,78 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
           Weak algorithms in use: {algorithms.legacy.join(", ")}. The server does not support the Modern profile.
         </p>
       )}
+      {jumpHosts
+        .filter((j) => j.algorithms && j.algorithms.legacy.length > 0)
+        .map((j) => (
+          <p key={j.name} className="session-warning" role="alert">
+            Weak algorithms in use on jump host {j.name}: {j.algorithms?.legacy.join(", ")}.
+          </p>
+        ))}
 
       {showInfo && algorithms && (
         <dl className="session-info">
+          {jumpHosts.map((j, i) => (
+            <AlgorithmRows
+              key={`${i}:${j.name}`}
+              heading={`Jump host ${i + 1}: ${j.name} (${j.host}:${j.port})`}
+              algorithms={j.algorithms}
+            />
+          ))}
+          <AlgorithmRows
+            heading={jumpHosts.length > 0 ? `${connection.name} (${connection.host}:${connection.port})` : null}
+            algorithms={algorithms}
+          />
+        </dl>
+      )}
+
+      <div className="session-body">
+        <div className="terminal-wrap">
+          <div className="terminal-host" ref={hostRef} />
+
+          {hostKey && (
+            <HostKeyDialog key={`${hostKey.status}:${hostKey.fingerprint}`} request={hostKey} onAnswer={answerHostKey} />
+          )}
+          {jumpSecret && (
+            <SecretDialog
+              key={`${jumpSecret.connectionName}:${jumpSecret.kind}:${jumpSecret.message ?? ""}`}
+              kind={jumpSecret.kind}
+              title={`${SECRET_TITLES[jumpSecret.kind]} for jump host "${jumpSecret.connectionName}"`}
+              message={jumpSecret.message ?? `${jumpSecret.connectionName} (${jumpSecret.host}) has no saved ${jumpSecret.kind === "pin" ? "PIN" : jumpSecret.kind}.`}
+              onSubmit={(secret) => answerJumpSecret(secret)}
+              onCancel={() => answerJumpSecret(null)}
+            />
+          )}
+          {secretPrompt && (
+            <SecretDialog
+              kind={secretPrompt.kind}
+              message={secretPrompt.message}
+              onSubmit={(secret) => void connect(secret)}
+              onCancel={() => {
+                setSecretPrompt(null);
+                disconnect();
+              }}
+            />
+          )}
+        </div>
+        {showFiles && <FilesPanel sessionId={sessionId} label={connection.name} />}
+      </div>
+    </div>
+  );
+}
+
+const SECRET_TITLES: Record<SecretKind, string> = {
+  password: "Password",
+  passphrase: "Key passphrase",
+  pin: "Smart-card PIN",
+};
+
+/** One SSH hop's negotiated algorithms in the info panel. */
+function AlgorithmRows({ heading, algorithms }: { heading: string | null; algorithms: NegotiatedAlgorithms | null }) {
+  return (
+    <>
+      {heading && <dt className="session-info-heading">{heading}</dt>}
+      {algorithms && (
+        <>
           <dt>Profile</dt>
           <dd>{PROFILE_NAMES[algorithms.profile]}</dd>
           <dt>Key exchange</dt>
@@ -349,31 +449,9 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
               <dd>{algorithms.macClientToServer}</dd>
             </>
           )}
-        </dl>
+        </>
       )}
-
-      <div className="session-body">
-        <div className="terminal-wrap">
-          <div className="terminal-host" ref={hostRef} />
-
-          {hostKey && (
-            <HostKeyDialog key={`${hostKey.status}:${hostKey.fingerprint}`} request={hostKey} onAnswer={answerHostKey} />
-          )}
-          {secretPrompt && (
-            <SecretDialog
-              kind={secretPrompt.kind}
-              message={secretPrompt.message}
-              onSubmit={(secret) => void connect(secret)}
-              onCancel={() => {
-                setSecretPrompt(null);
-                disconnect();
-              }}
-            />
-          )}
-        </div>
-        {showFiles && <FilesPanel sessionId={sessionId} label={connection.name} />}
-      </div>
-    </div>
+    </>
   );
 }
 

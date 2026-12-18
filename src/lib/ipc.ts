@@ -56,6 +56,8 @@ export interface Connection {
   sharedClipboard: boolean;
   /** RDP and VNC only: how the desktop is shown when it opens. */
   desktopScaling: DesktopScaling;
+  /** SSH and SFTP only: the saved SSH connection to go through (ProxyJump). */
+  jumpHostId: string | null;
   hasSecret: boolean;
   createdAt: number;
   updatedAt: number;
@@ -76,6 +78,7 @@ export interface ConnectionInput {
   x11Forwarding: boolean;
   sharedClipboard: boolean;
   desktopScaling: DesktopScaling;
+  jumpHostId: string | null;
 }
 
 /** "fit": scaled to the window, and the server asked to match its size; "actual": 1:1 with scrollbars. */
@@ -218,7 +221,14 @@ export type SessionStatus =
   | { state: "connecting" }
   | { state: "hostKey" }
   | { state: "authenticating" }
-  | { state: "connected"; algorithms: NegotiatedAlgorithms | null; rdp: RdpInfo | null; vnc: VncInfo | null }
+  | {
+      state: "connected";
+      algorithms: NegotiatedAlgorithms | null;
+      rdp: RdpInfo | null;
+      vnc: VncInfo | null;
+      /** SSH only, when the connection goes through jump hosts: outermost first. */
+      jumpHosts?: JumpHostInfo[];
+    }
   | { state: "closed"; exitStatus: number | null }
   | { state: "error"; error: SessionError };
 
@@ -232,12 +242,33 @@ export interface HostKeyRequest {
   algorithm: string;
   fingerprint: string;
   knownFingerprints: string[];
+  /** Set when this server is a jump host on the way: its connection's name. */
+  jumpHost: string | null;
+}
+
+/** Mirrors `session::JumpHostInfo`. */
+export interface JumpHostInfo {
+  name: string;
+  host: string;
+  port: number;
+  algorithms: NegotiatedAlgorithms | null;
+}
+
+/** Mirrors `session::SecretRequest`: a jump host needs a secret that is not stored. */
+export interface SecretRequest {
+  kind: "password" | "passphrase" | "pin";
+  connectionName: string;
+  host: string;
+  /** Why it is asked again. */
+  message: string | null;
 }
 
 export interface SessionHandlers {
   onData: (text: string) => void;
   onStatus: (status: SessionStatus) => void;
   onHostKey: (request: HostKeyRequest) => void;
+  /** SSH with jump hosts: answer with `ipc.answerSecret`. */
+  onSecret?: (request: SecretRequest) => void;
 }
 
 /** Subscribes to a session's events; resolves to an unsubscribe function. */
@@ -246,6 +277,7 @@ export async function listenSession(id: string, h: SessionHandlers): Promise<() 
     listen<string>(`session:${id}:data`, (e) => h.onData(e.payload)),
     listen<SessionStatus>(`session:${id}:status`, (e) => h.onStatus(e.payload)),
     listen<HostKeyRequest>(`session:${id}:hostkey`, (e) => h.onHostKey(e.payload)),
+    listen<SecretRequest>(`session:${id}:secret`, (e) => h.onSecret?.(e.payload)),
   ]);
   return () => offs.forEach((off) => off());
 }
@@ -374,6 +406,8 @@ export const ipc = {
     invoke<null>("session_resize", { sessionId, cols, rows }),
   closeSession: (sessionId: string) => invoke<null>("close_session", { sessionId }),
   answerHostKey: (sessionId: string, accept: boolean) => invoke<null>("answer_host_key", { sessionId, accept }),
+  /** Answers a jump host's secret question; null cancels the connection. The secret is not kept. */
+  answerSecret: (sessionId: string, secret: string | null) => invoke<null>("answer_secret", { sessionId, secret }),
   listKnownHosts: () => invoke<KnownHost[]>("list_known_hosts"),
   removeKnownHost: (host: string, port: number, fingerprint: string) =>
     invoke<null>("remove_known_host", { host, port, fingerprint }),

@@ -218,6 +218,7 @@ pub async fn check_certificate(
             algorithm: format!("TLS certificate ({})", cert.subject),
             fingerprint: cert.fingerprint.clone(),
             known_fingerprints,
+            jump_host: None,
         },
     );
     let accepted = matches!(
