@@ -384,10 +384,44 @@ enum ReaderEvent {
         width: u16,
         height: u16,
     },
-    /// The server supports SetDesktopSize; its first screen.
-    Screen(Screen),
+    /// An ExtendedDesktopSize rect: the server's first screen, how many it has, and why it
+    /// was sent (0: the server changed it, 1: our request, 2: another client).
+    Layout {
+        first: Screen,
+        screens: u8,
+        reason: u16,
+    },
     /// The server's clipboard changed (only with a shared clipboard).
     Clipboard(Zeroizing<String>),
+}
+
+/// Whether we may ask the server for a new desktop size (SetDesktopSize).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Resizable {
+    /// No ExtendedDesktopSize from the server yet.
+    Unknown,
+    /// One screen: we may resize it to the window.
+    Yes(Screen),
+    /// Several screens (a multi-monitor desktop): never resized, since asking for one screen
+    /// would collapse the server's layout; the frontend scales it to fit instead.
+    MultiScreen,
+    /// The server answered a request we never made, so its resizing cannot be trusted (one
+    /// seen in the field then sent a bogus DesktopSize and went on sending the old size).
+    /// Never asked for the rest of the session; the frontend scales the desktop instead.
+    Untrusted,
+}
+
+impl Resizable {
+    /// After an ExtendedDesktopSize rect; `asked` says whether a request of ours is unanswered.
+    fn next(self, first: Screen, screens: u8, reason: u16, asked: bool) -> Self {
+        if self == Resizable::Untrusted || (reason == 1 && !asked) {
+            Resizable::Untrusted
+        } else if screens > 1 {
+            Resizable::MultiScreen
+        } else {
+            Resizable::Yes(first)
+        }
+    }
 }
 
 async fn active_session(
@@ -411,7 +445,9 @@ async fn active_session(
     let result = async {
         let mut size = (init.width, init.height);
         let mut wanted = Some(wanted);
-        let mut screen: Option<Screen> = None;
+        let mut resizable = Resizable::Unknown;
+        // A SetDesktopSize of ours is waiting for its answer.
+        let mut asked = false;
         let mut input = InputState::default();
         let mut last_request = Instant::now();
         let mut next_request: Option<Instant> = None;
@@ -433,11 +469,31 @@ async fn active_session(
                         size = (width, height);
                         full_update = true;
                     }
-                    ReaderEvent::Screen(s) => {
-                        let first = screen.is_none();
-                        screen = Some(s);
-                        if first && let Some((w, h)) = wanted.take() && (w, h) != size {
+                    ReaderEvent::Layout { first, screens, reason } => {
+                        let was = resizable;
+                        resizable = was.next(first, screens, reason, asked);
+                        if reason == 1 {
+                            asked = false;
+                        }
+                        if resizable != was {
+                            match resizable {
+                                Resizable::MultiScreen => tracing::info!(
+                                    screens,
+                                    "vnc server has several screens; scaling instead of resizing"
+                                ),
+                                Resizable::Untrusted => tracing::info!(
+                                    "vnc server answered a resize we did not ask for; scaling instead of resizing"
+                                ),
+                                _ => {}
+                            }
+                        }
+                        if let Resizable::Yes(s) = resizable
+                            && let Some((w, h)) = wanted.take()
+                            && (w, h) != size
+                        {
+                            tracing::info!(width = w, height = h, "vnc asking for desktop size");
                             rfb::send(&mut writer, &rfb::set_desktop_size(w, h, s)).await?;
+                            asked = true;
                         }
                     }
                     ReaderEvent::Clipboard(text) => {
@@ -462,13 +518,16 @@ async fn active_session(
                             rfb::send(&mut writer, &out).await?;
                         }
                     }
-                    Some(VncCmd::Resize { width, height }) => match screen {
-                        Some(s) if (width, height) != size => {
+                    Some(VncCmd::Resize { width, height }) => match resizable {
+                        Resizable::Yes(s) if (width, height) != size => {
+                            tracing::info!(width, height, "vnc asking for desktop size");
                             rfb::send(&mut writer, &rfb::set_desktop_size(width, height, s)).await?;
+                            asked = true;
                         }
-                        Some(_) => {}
+                        // A multi-screen or untrusted desktop keeps its size; the frontend scales it.
+                        Resizable::Yes(_) | Resizable::MultiScreen | Resizable::Untrusted => {}
                         // Not known (yet) whether the server can resize; remember it.
-                        None => wanted = Some((width, height)),
+                        Resizable::Unknown => wanted = Some((width, height)),
                     },
                     Some(VncCmd::Attach { frames: sink, reply }) => {
                         // If the new window is already gone, the reply is dropped and the
@@ -614,6 +673,7 @@ async fn read_update<R: tokio::io::AsyncRead + Unpin>(
                 }
             }
             encoding::DESKTOP_SIZE => {
+                tracing::info!(width = w, height = h, "vnc desktop size (DesktopSize)");
                 if resize(fb, dirty, frames, events, w, h)? {
                     return Ok(true);
                 }
@@ -622,22 +682,44 @@ async fn read_update<R: tokio::io::AsyncRead + Unpin>(
                 let screens = wire.u8().await?;
                 wire.skip(3).await?;
                 let mut first = None;
+                let mut layout = String::new();
                 for i in 0..screens {
                     let id = wire.u32().await?;
-                    wire.skip(8).await?;
+                    let (sx, sy, sw, sh) = (
+                        wire.u16().await?,
+                        wire.u16().await?,
+                        wire.u16().await?,
+                        wire.u16().await?,
+                    );
                     let flags = wire.u32().await?;
                     if i == 0 {
                         first = Some(Screen { id, flags });
                     }
+                    layout.push_str(&format!(" [{id}: {sw}x{sh} at {sx},{sy}]"));
                 }
-                // x is the reason (1: our request), y the status (0: success).
+                tracing::info!(
+                    reason = x,
+                    status = y,
+                    width = w,
+                    height = h,
+                    screens = %layout.trim_start(),
+                    "vnc desktop layout"
+                );
+                if let Some(first) = first {
+                    let _ = events.send(ReaderEvent::Layout {
+                        first,
+                        screens,
+                        reason: x,
+                    });
+                }
+                // x is the reason (1: our request), y the status (0: success). A refusal
+                // leaves the desktop as it was: its size is not taken, since some servers
+                // echo the size we asked for instead of the one they kept.
                 if x == 1 && y != 0 {
                     tracing::info!(status = y, "vnc server refused the desktop size");
-                }
-                if let Some(s) = first {
-                    let _ = events.send(ReaderEvent::Screen(s));
-                }
-                if (w, h) != (fb.width, fb.height) && resize(fb, dirty, frames, events, w, h)? {
+                } else if (w, h) != (fb.width, fb.height)
+                    && resize(fb, dirty, frames, events, w, h)?
+                {
                     return Ok(true);
                 }
             }
@@ -758,6 +840,79 @@ mod tests {
             };
             assert_eq!(text.as_deref(), shared.then_some("aéc"));
         }
+    }
+
+    #[test]
+    fn multi_screen_desktops_are_not_resized() {
+        let s = Screen { id: 1, flags: 0 };
+        assert_eq!(Resizable::Unknown.next(s, 1, 0, false), Resizable::Yes(s));
+        assert_eq!(
+            Resizable::Unknown.next(s, 2, 0, false),
+            Resizable::MultiScreen
+        );
+        // Our request answered; a later server-side change back to one screen.
+        assert_eq!(Resizable::Yes(s).next(s, 1, 1, true), Resizable::Yes(s));
+        assert_eq!(
+            Resizable::MultiScreen.next(s, 1, 0, false),
+            Resizable::Yes(s)
+        );
+    }
+
+    /// The server in the field: its first ExtendedDesktopSize claims to answer our request
+    /// (reason 1) before we sent one. It is never asked to resize, for the whole session.
+    #[test]
+    fn unsolicited_answers_make_a_server_untrusted() {
+        let s = Screen { id: 1, flags: 0 };
+        let r = Resizable::Unknown.next(s, 1, 1, false);
+        assert_eq!(r, Resizable::Untrusted);
+        assert_eq!(r.next(s, 1, 0, false), Resizable::Untrusted);
+        assert_eq!(r.next(s, 1, 1, true), Resizable::Untrusted);
+    }
+
+    /// A two-screen server refuses our SetDesktopSize but echoes the size we asked for; the
+    /// framebuffer keeps its size and the next full-size update still fits.
+    #[tokio::test]
+    async fn reader_keeps_the_size_when_a_resize_is_refused() {
+        let (client, mut server) = tokio::io::duplex(64 * 1024);
+        let stream: BoxStream = Box::new(client);
+        let (read_half, _write_half) = tokio::io::split(stream);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let reader = tokio::spawn(read_loop(
+            read_half,
+            Framebuffer::new(4, 2),
+            Arc::new(SharedFrames::new(Box::new(|_| true))),
+            tx,
+            false,
+        ));
+
+        use tokio::io::AsyncWriteExt;
+        let mut m = vec![0, 0, 0, 2];
+        // ExtendedDesktopSize: reason 1 (our request), status 3 (invalid layout), 2x2.
+        m.extend_from_slice(&[0, 1, 0, 3, 0, 2, 0, 2]);
+        m.extend_from_slice(&encoding::EXTENDED_DESKTOP_SIZE.to_be_bytes());
+        m.extend_from_slice(&[2, 0, 0, 0]);
+        for (id, x) in [(7u32, 0u16), (8, 2)] {
+            m.extend_from_slice(&id.to_be_bytes());
+            m.extend_from_slice(&x.to_be_bytes());
+            m.extend_from_slice(&[0, 0, 0, 2, 0, 2]);
+            m.extend_from_slice(&[0, 0, 0, 0]);
+        }
+        // Raw rect covering the whole 4x2 desktop.
+        m.extend_from_slice(&[0, 0, 0, 0, 0, 4, 0, 2, 0, 0, 0, 0]);
+        m.extend_from_slice(&[0; 4 * 2 * 4]);
+        server.write_all(&m).await.unwrap();
+        drop(server);
+
+        assert!(matches!(reader.await.unwrap(), Ok(EndReason::Server)));
+        assert!(matches!(
+            rx.recv().await,
+            Some(ReaderEvent::Layout {
+                first: Screen { id: 7, flags: 0 },
+                screens: 2,
+                reason: 1
+            })
+        ));
+        assert!(matches!(rx.recv().await, Some(ReaderEvent::UpdateDone)));
     }
 
     #[tokio::test]
