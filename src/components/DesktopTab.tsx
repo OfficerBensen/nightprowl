@@ -82,6 +82,20 @@ const MSG_POINTER = 3;
 const MSG_POINTER_DEFAULT = 4;
 const MSG_POINTER_HIDDEN = 5;
 
+/** VNC zoom: "fit" scales the desktop down to the viewport (and the server may resize the desktop
+ * to match); a number is a fixed scale, with scrollbars when the desktop is larger than the view. */
+type Zoom = "fit" | number;
+const ZOOM_LEVELS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 4;
+
+/** The next zoom level above (`dir` 1) or below (-1) the current scale. */
+function stepZoom(scale: number, dir: 1 | -1): number {
+  const eps = 0.001;
+  if (dir > 0) return ZOOM_LEVELS.find((z) => z > scale + eps) ?? MAX_ZOOM;
+  return [...ZOOM_LEVELS].reverse().find((z) => z < scale - eps) ?? MIN_ZOOM;
+}
+
 /** Desktop size the server should use for a viewport, in CSS pixels (even width, 200–8192). */
 function desktopSize(el: HTMLElement): { width: number; height: number } {
   const width = Math.min(8192, Math.max(200, Math.floor(el.clientWidth))) & ~1;
@@ -119,6 +133,10 @@ export function DesktopTab({
   const [secretPrompt, setSecretPrompt] = useState<string | null | false>(false);
   const [showInfo, setShowInfo] = useState(false);
   const [desktop, setDesktop] = useState<{ width: number; height: number } | null>(null);
+  const [zoom, setZoomState] = useState<Zoom>("fit");
+  const zoomRef = useRef<Zoom>("fit");
+  /** Zoom and scrolling are offered for VNC. */
+  const zoomable = protocol === "vnc";
   /** Why "Pop out" failed. */
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -282,7 +300,7 @@ export function DesktopTab({
         if (sessionRef.current?.id !== id) return;
         applyStatus({ state: "connected", algorithms: null, rdp, vnc });
         const viewport = viewportRef.current;
-        if (viewport) {
+        if (viewport && zoomRef.current === "fit") {
           const { width, height } = desktopSize(viewport);
           void BACKEND[protocol].resize(id, width, height).catch(() => undefined);
         }
@@ -335,7 +353,8 @@ export function DesktopTab({
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         const s = sessionRef.current;
-        if (!s || !connectedRef.current || viewport.offsetParent === null) return;
+        // At a fixed zoom the remote desktop keeps its size; the view scrolls instead.
+        if (!s || !connectedRef.current || viewport.offsetParent === null || zoomRef.current !== "fit") return;
         const { width, height } = desktopSize(viewport);
         void BACKEND[protocol].resize(s.id, width, height).catch(() => undefined);
       }, RESIZE_DEBOUNCE_MS);
@@ -347,6 +366,24 @@ export function DesktopTab({
       endSession();
     };
   }, [adopt, attach, connect, endSession, protocol]);
+
+  // Zoomed: Shift+wheel scrolls the view instead of going to the remote desktop. A native
+  // listener, because React's wheel listeners are passive and cannot stop the browser's own
+  // scrolling; it also keeps the event from reaching onWheel.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const viewport = viewportRef.current;
+    if (!canvas || !viewport) return;
+    const onShiftWheel = (e: globalThis.WheelEvent) => {
+      if (!e.shiftKey || zoomRef.current === "fit") return;
+      e.preventDefault();
+      e.stopPropagation();
+      const scale = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
+      viewport.scrollBy({ left: e.deltaX * scale, top: e.deltaY * scale });
+    };
+    canvas.addEventListener("wheel", onShiftWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", onShiftWheel);
+  }, []);
 
   useEffect(() => {
     if (!active) return;
@@ -414,6 +451,27 @@ export function DesktopTab({
     if (down) held.set(e.code, keysym);
     else held.delete(e.code);
     send([{ type: "key", keysym, down }]);
+  }
+
+  /** Sets the zoom. Back to "fit", the server is asked again for a desktop the size of the view. */
+  function setZoom(z: Zoom) {
+    zoomRef.current = z;
+    setZoomState(z);
+    const s = sessionRef.current;
+    const viewport = viewportRef.current;
+    if (z === "fit" && s && connectedRef.current && viewport) {
+      const { width, height } = desktopSize(viewport);
+      void BACKEND[protocol].resize(s.id, width, height).catch(() => undefined);
+    }
+    canvasRef.current?.focus();
+  }
+
+  /** The scale the desktop is shown at now (in "fit", what fitting it gives). */
+  function currentScale(): number {
+    if (zoom !== "fit") return zoom;
+    const canvas = canvasRef.current;
+    if (!canvas || canvas.width === 0) return 1;
+    return canvas.getBoundingClientRect().width / canvas.width;
   }
 
   function sendCtrlAltDel() {
@@ -542,6 +600,41 @@ export function DesktopTab({
             Pop out
           </button>
         )}
+        {zoomable && (
+          <span className="zoom-group" role="group" aria-label="Zoom">
+            <button
+              type="button"
+              onClick={() => setZoom(stepZoom(currentScale(), -1))}
+              disabled={!connected || zoom === MIN_ZOOM}
+              title="Zoom out"
+              aria-label="Zoom out"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className="zoom-level"
+              onClick={() => setZoom(zoom === "fit" ? 1 : "fit")}
+              disabled={!connected}
+              title={
+                zoom === "fit"
+                  ? "Fit to window. Click for actual size (100%), with scrollbars"
+                  : "Zoomed: move around with the scrollbars or Shift+wheel. Click to fit the desktop to the window"
+              }
+            >
+              {zoom === "fit" ? "Fit" : `${Math.round(zoom * 100)}%`}
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom(stepZoom(currentScale(), 1))}
+              disabled={!connected || zoom === MAX_ZOOM}
+              title="Zoom in"
+              aria-label="Zoom in"
+            >
+              +
+            </button>
+          </span>
+        )}
         <button type="button" onClick={sendCtrlAltDel} disabled={!connected} title="Send Ctrl+Alt+Del to the remote desktop">
           Ctrl+Alt+Del
         </button>
@@ -580,12 +673,22 @@ export function DesktopTab({
       {showInfo && info && <InfoPanel rdp={info.rdp} vnc={info.vnc} desktop={desktop} />}
 
       <div className="session-body">
-        <div className="desktop-viewport" ref={viewportRef} tabIndex={-1} onKeyDown={onEndedKey}>
+        <div
+          className={`desktop-viewport${zoom === "fit" ? "" : " desktop-viewport-zoomed"}`}
+          ref={viewportRef}
+          tabIndex={-1}
+          onKeyDown={onEndedKey}
+        >
           <canvas
             ref={canvasRef}
             className="desktop-canvas"
             width={0}
             height={0}
+            style={
+              zoom !== "fit" && desktop
+                ? { width: desktop.width * zoom, height: desktop.height * zoom }
+                : undefined
+            }
             hidden={!connected && !desktop}
             tabIndex={0}
             aria-label={`Remote desktop ${connection.name}`}
