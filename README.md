@@ -75,7 +75,7 @@ The current version is **0.2.0** ([release notes](https://github.com/OfficerBens
 
 The Windows installers include VcXsrv for SSH X11 forwarding, so no separate X server is needed. Each release also has `SHA256SUMS` files for checking the downloads. Older versions are on the [releases page](https://github.com/OfficerBensen/nightprowl/releases).
 
-The installers are **unsigned**:
+The 0.2.0 installers are **unsigned** (later releases are signed once the signing secrets are set up; see [Code signing](#code-signing)):
 - **Windows**: SmartScreen warns the first time; choose "More info" → "Run anyway".
 - **macOS**: Gatekeeper blocks the app the first time; right-click it in Finder and choose Open.
 - **Linux**: smart cards need the `pcscd` service. The deb and rpm install the PC/SC library; with the AppImage, install pcsc-lite yourself.
@@ -118,6 +118,29 @@ This makes a self-contained executable (frontend and database migrations embedde
 - **macOS**: .app and .dmg
 
 Publishing a GitHub release runs the [Release workflow](.github/workflows/release.yml), which builds the Windows, Linux and macOS installers from the release's tag and attaches them.
+
+### Code signing
+
+The Release workflow signs the Windows and macOS builds when the repository has signing secrets (Settings → Secrets and variables → Actions). A platform with none of its secrets builds unsigned; one with only some of them fails, so a missing secret never ships an unsigned release by accident. After a signed build, the workflow checks each signature (and the macOS notarization) and fails if one is not valid. Linux packages are not signed; check them against the `SHA256SUMS` file.
+
+**Windows (Authenticode)** signs the app, the NSIS installer, its uninstaller and plugins, and the MSI, with an RFC 3161 timestamp so signatures stay valid after the certificate expires. Tauri also signs every bundled VcXsrv program and DLL that has no signature of its own (Windows Smart App Control blocks unsigned ones); files already signed, such as Microsoft's runtime DLLs, keep their signature. It signs them in place in `src-tauri/vendor/vcxsrv`. Use one of:
+
+- **Azure Artifact Signing** (formerly Trusted Signing): `ARTIFACT_SIGNING_ENDPOINT` (for example `https://eus.codesigning.azure.net`), `ARTIFACT_SIGNING_ACCOUNT`, `ARTIFACT_SIGNING_PROFILE`, and an app registration with the *Artifact Signing Certificate Profile Signer* role on that profile: `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`. signtool uses Microsoft's signing client from NuGet, pinned and hash-checked by [`scripts/setup-windows-signing.ps1`](scripts/setup-windows-signing.ps1).
+- **A code-signing certificate** as a .pfx: `WINDOWS_CERTIFICATE` (the file, base64) and `WINDOWS_CERTIFICATE_PASSWORD`; optionally `WINDOWS_TIMESTAMP_URL` (DigiCert's server by default). Most certificates issued today live on a hardware token or cloud HSM and cannot be exported as a .pfx; for those, sign locally (below) or use Artifact Signing.
+
+To sign a local build, set the same variables (or `WINDOWS_CERTIFICATE_THUMBPRINT` for a certificate already in your personal certificate store, such as one on a USB token), then:
+
+```powershell
+$config = .\scripts\setup-windows-signing.ps1
+npm run tauri build -- --config $config
+```
+
+**macOS (Developer ID and notarization)**: Tauri signs the app with the hardened runtime and [`src-tauri/Entitlements.plist`](src-tauri/Entitlements.plist), which only allows loading other vendors' libraries (smart-card PKCS#11 modules are signed by their vendors), then notarizes it with Apple and staples the ticket. Secrets:
+
+- `APPLE_CERTIFICATE`: the *Developer ID Application* certificate and its key, exported from Keychain Access as a .p12, base64 (`base64 -i cert.p12`)
+- `APPLE_CERTIFICATE_PASSWORD`: that .p12's password
+- `APPLE_SIGNING_IDENTITY`: the certificate's name, such as `Developer ID Application: Your Name (TEAMID)`
+- `APPLE_API_ISSUER`, `APPLE_API_KEY` and `APPLE_API_KEY_P8`: an App Store Connect API key for notarization (Users and Access → Integrations): the issuer ID, the key ID, and the downloaded .p8 file's contents
 
 ### Smart cards
 

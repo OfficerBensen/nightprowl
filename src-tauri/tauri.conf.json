@@ -47,6 +47,10 @@
       "webviewInstallMode": { "type": "embedBootstrapper" },
       "nsis": { "installMode": "currentUser" }
     },
+    "macOS": {
+      "hardenedRuntime": true,
+      "entitlements": "./Entitlements.plist"
+    },
     "linux": {
       "deb": { "depends": ["libpcsclite1"] },
       "rpm": { "depends": ["pcsc-lite-libs"] }

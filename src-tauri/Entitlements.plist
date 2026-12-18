@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Hardened-runtime entitlements for the signed macOS app (bundle.macOS.entitlements).
+  Only used when the build is signed with a Developer ID.
+
+  disable-library-validation: smart-card SSH loads the card's PKCS#11 module (OpenSC,
+  ActivClient or the one chosen in the Smart cards dialog) with dlopen. Those are signed by
+  their own vendors, not by us, and the hardened runtime refuses such libraries without this.
+  DYLD_* environment variables stay blocked (no allow-dyld-environment-variables).
+-->
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+</dict>
+</plist>
