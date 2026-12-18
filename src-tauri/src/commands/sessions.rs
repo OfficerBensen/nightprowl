@@ -14,8 +14,10 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::AppState;
+use super::desktop_window::{self, Area, DesktopWindows};
 use crate::db::models::{Connection, Protocol};
 use crate::db::repo;
+use crate::db::window_geometry::WindowGeometry;
 use crate::error::{AppError, AppResult};
 use crate::rdp::input::{InputEvent, MAX_EVENTS};
 use crate::rdp::{RdpInfo, RdpParams, clamp_desktop_size};
@@ -216,11 +218,13 @@ const MAIN_WINDOW: &str = "main";
 /// Moves a connected RDP or VNC session out of its tab into its own resizable window, labelled
 /// `desktop-<session id>`. The window loads the app with `?desktop=<session id>&connection=
 /// <connection id>` and takes the session over with `attach_desktop`; closing it ends the
-/// session (lib.rs). `width` and `height` are the window's starting inner size.
+/// session (lib.rs). It opens where this connection's last pop-out was, if that is still on
+/// a screen; otherwise `width` and `height` are its starting inner size.
 #[tauri::command]
 pub async fn open_desktop_window(
     app: AppHandle,
     state: State<'_, AppState>,
+    windows: State<'_, DesktopWindows>,
     session_id: String,
     connection_id: String,
     width: f64,
@@ -245,19 +249,58 @@ pub async fn open_desktop_window(
             default
         }
     };
+    let saved = crate::db::window_geometry::get(&state.db, &connection.id)?;
+    let areas: Vec<Area> = app
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let r = m.work_area();
+            Area {
+                x: r.position.x,
+                y: r.position.y,
+                width: r.size.width,
+                height: r.size.height,
+            }
+        })
+        .collect();
+    let restore = saved.and_then(|g| desktop_window::place(&g, &areas).map(|p| (p, g.maximized)));
+
+    let label = format!("{DESKTOP_WINDOW_PREFIX}{id}");
     let url = format!("index.html?desktop={id}&connection={connection_uuid}");
-    WebviewWindowBuilder::new(
-        &app,
-        format!("{DESKTOP_WINDOW_PREFIX}{id}"),
-        WebviewUrl::App(url.into()),
-    )
-    .title(format!("{} — Nightprowl", connection.name))
-    .inner_size(size(width, 1024.0), size(height, 768.0).max(MIN_WINDOW.1))
-    .min_inner_size(MIN_WINDOW.0, MIN_WINDOW.1)
-    .resizable(true)
-    .build()
-    .map_err(|e| AppError::Internal(format!("could not open the window: {e}")))?;
-    tracing::info!(session = %id, "desktop moved to its own window");
+    let window = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
+        .title(format!("{} — Nightprowl", connection.name))
+        .inner_size(size(width, 1024.0), size(height, 768.0).max(MIN_WINDOW.1))
+        .min_inner_size(MIN_WINDOW.0, MIN_WINDOW.1)
+        .resizable(true)
+        // Shown once it is in its saved place, so it does not jump there.
+        .visible(restore.is_none())
+        .build()
+        .map_err(|e| AppError::Internal(format!("could not open the window: {e}")))?;
+    windows.insert(
+        &label,
+        &connection.id,
+        restore.map(|((p, s), maximized)| WindowGeometry {
+            x: p.x,
+            y: p.y,
+            width: s.width,
+            height: s.height,
+            maximized,
+        }),
+    );
+    if let Some(((position, size), maximized)) = restore {
+        // Physical pixels: the place is kept on the same screen, at that screen's scale.
+        let _ = window.set_size(size);
+        let _ = window.set_position(position);
+        if maximized {
+            let _ = window.maximize();
+        }
+        if let Err(e) = window.show() {
+            tracing::warn!(error = %e, "could not show the pop-out window");
+        }
+        let _ = window.set_focus();
+    }
+    tracing::info!(session = %id, restored = restore.is_some(), "desktop moved to its own window");
     Ok(())
 }
 

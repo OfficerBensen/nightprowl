@@ -104,7 +104,7 @@ Show the negotiated algorithms in the session tab's info panel.
 
 \- Terminal output goes to the frontend as Tauri events (session:{id}:data); input, resize and close are Tauri commands.
 - RDP and VNC frames go to the frontend over a Tauri Channel as raw bytes (see rdp/frames.rs), not as JSON events; status and certificate prompts use the session:{id}:* events.
-- Pop-out desktops: open_desktop_window opens a window labelled desktop-{session id} (capabilities/desktop-window.json, a smaller command set than main), which calls attach_desktop to swap the session's frame sink (SharedFrames) to its own Channel without reconnecting; the window being destroyed closes the session (lib.rs).
+- Pop-out desktops: open_desktop_window opens a window labelled desktop-{session id} (capabilities/desktop-window.json, a smaller command set than main), which calls attach_desktop to swap the session's frame sink (SharedFrames) to its own Channel without reconnecting; the window being destroyed closes the session (lib.rs). Its last normal place (physical pixels, maximized flag) is tracked on move/resize and saved per connection when it closes (commands/desktop_window.rs, db/window_geometry.rs, not exported); the next pop-out opens there only if its title bar is still on a screen.
 - RDP and VNC (VeNCrypt) server certificates (tls.rs, db/tls_certs.rs): OS-trusted ones are accepted, others are pinned on first connect (like host keys); trust is decided before any credential is sent (CredSSP, VNC auth or Plain).
 - VNC requires VeNCrypt with an X.509 subtype by default; anonymous TLS is never used. Plain VNC auth or no auth only with the connection's Legacy profile ("Allow unencrypted"), which shows a warning in the editor and a "Not encrypted" badge on the tab.
 
@@ -162,7 +162,7 @@ All of these are planned for 0.3.0. Tick each one off here when it lands.
 
 \- \[x] Desktop scaling choice: fit to window (today's behavior) or 1:1 with scrollbars
 
-\- \[ ] Pop-out windows remember their size and position per connection
+\- \[x] Pop-out windows remember their size and position per connection
 
 \- \[ ] SSH jump hosts (ProxyJump), with host-key checks on every hop
 

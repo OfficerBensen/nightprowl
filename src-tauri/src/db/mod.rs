@@ -7,6 +7,7 @@ pub mod repo;
 pub mod settings;
 pub mod tls_certs;
 pub mod transfer;
+pub mod window_geometry;
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -27,6 +28,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0006_x11_forwarding.sql"),
     include_str!("../../migrations/0007_shared_clipboard.sql"),
     include_str!("../../migrations/0008_desktop_scaling.sql"),
+    include_str!("../../migrations/0009_window_geometry.sql"),
 ];
 
 pub struct Db {

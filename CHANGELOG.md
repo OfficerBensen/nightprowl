@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Pop out: an RDP or VNC tab can move to its own window without reconnecting. Resizing that window resizes the remote desktop when the server allows it; otherwise the picture is scaled to fit. Closing the window ends the session; **Back to tab** moves it back into a tab of the main window.
 - Shared clipboard for RDP and VNC, per connection and off by default (**Share clipboard** in the editor). Text copied on the remote desktop goes to the local clipboard; local text is offered to the remote desktop when you connect and whenever you click into it. Text only; VNC carries Latin-1 only. The tab shows a **Clipboard shared** badge. Clipboard text is handled in the backend only and never logged. Imported connections have it turned off.
 - Desktop scaling for RDP and VNC, per connection (**Desktop scaling** in the editor): **Fit to window** (as before: scaled to the window, and the server asked to resize the desktop to match) or **Actual size (1:1)**, which keeps the desktop's own size with scrollbars. RDP tabs and windows now have the same Zoom out / Fit / Zoom in buttons as VNC to switch while connected; Shift+wheel scrolls a zoomed view.
+- Pop-out desktop windows remember their size, position and maximized state per connection, and the next pop-out of that connection opens there. If that place is no longer on a screen (a monitor was unplugged), the window opens at the desktop's size as before.
 
 ## [0.2.0] - 2026-12-16
 

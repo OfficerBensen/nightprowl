@@ -47,6 +47,7 @@ pub fn run() {
             let sessions = Arc::new(session::SessionManager::new(xserver));
             sessions.cards().start_watcher();
             app.manage(session_cmd::ReleasedWindows::default());
+            app.manage(commands::desktop_window::DesktopWindows::default());
             app.manage(AppState {
                 db: Arc::new(db),
                 secrets: Arc::new(secrets::KeyringStore),
@@ -55,20 +56,37 @@ pub fn run() {
             });
             Ok(())
         })
-        // A pop-out desktop window ends its session when it closes, unless the session
-        // went back to a tab.
+        // Pop-out desktop windows: their place is remembered per connection, and closing
+        // one ends its session, unless the session went back to a tab.
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event
-                && let Some(id) = window
-                    .label()
-                    .strip_prefix(session_cmd::DESKTOP_WINDOW_PREFIX)
-                && let Ok(id) = uuid::Uuid::parse_str(id)
-                && !window
-                    .try_state::<session_cmd::ReleasedWindows>()
-                    .is_some_and(|r| r.take(window.label()))
-                && let Some(state) = window.try_state::<AppState>()
-            {
-                let _ = state.sessions.close(id);
+            let Some(id) = window
+                .label()
+                .strip_prefix(session_cmd::DESKTOP_WINDOW_PREFIX)
+            else {
+                return;
+            };
+            let windows = window.try_state::<commands::desktop_window::DesktopWindows>();
+            match event {
+                tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                    if let Some(w) = windows {
+                        w.track(window);
+                    }
+                }
+                tauri::WindowEvent::Destroyed => {
+                    let state = window.try_state::<AppState>();
+                    if let (Some(w), Some(state)) = (&windows, &state) {
+                        w.closed(window.label(), &state.db);
+                    }
+                    if let Ok(id) = uuid::Uuid::parse_str(id)
+                        && !window
+                            .try_state::<session_cmd::ReleasedWindows>()
+                            .is_some_and(|r| r.take(window.label()))
+                        && let Some(state) = state
+                    {
+                        let _ = state.sessions.close(id);
+                    }
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
