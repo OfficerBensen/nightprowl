@@ -18,6 +18,8 @@ import {
 } from "../lib/ipc";
 import { KEYSYM_ALT_L, KEYSYM_CONTROL_L, KEYSYM_DELETE, keysymFor } from "../lib/keysyms";
 import { SCANCODES, SC_ALT, SC_CONTROL, SC_DELETE } from "../lib/scancodes";
+import { useAutoReconnect } from "../lib/reconnect";
+import { ReconnectBar } from "./ReconnectBar";
 import { HostKeyDialog, JumpSecretDialog, SecretDialog } from "./SessionDialogs";
 
 export type DesktopProtocol = "rdp" | "vnc";
@@ -149,6 +151,14 @@ export function DesktopTab({
   const zoomRef = useRef<Zoom>(zoom);
   /** Why "Pop out" failed. */
   const [notice, setNotice] = useState<string | null>(null);
+  const connectRef = useRef<(secret: string | null) => Promise<void>>(async () => undefined);
+  // A pop-out window cannot open a new session, so only tabs reconnect on their own.
+  const {
+    countdown,
+    onStatus: reconnectOnStatus,
+    cancel: cancelReconnect,
+    now: reconnectNow,
+  } = useAutoReconnect(() => void connectRef.current(null), !inWindow);
 
   useEffect(() => {
     connRef.current = connection;
@@ -194,7 +204,8 @@ export function DesktopTab({
       else if (s.error.kind === "auth_failed" && connRef.current.authMethod === "password")
         setSecretPrompt(`The server rejected the sign-in for "${connRef.current.username}". Check the password and try again.`);
     }
-  }, [syncClipboard]);
+    reconnectOnStatus(s);
+  }, [reconnectOnStatus, syncClipboard]);
 
   const drawMessage = useCallback((buf: ArrayBuffer) => {
     const canvas = canvasRef.current;
@@ -286,6 +297,16 @@ export function DesktopTab({
     },
     [applyStatus, drawMessage, endSession, protocol],
   );
+
+  useEffect(() => {
+    connectRef.current = connect;
+  }, [connect]);
+
+  /** A reconnect the user asked for: it starts its own count of automatic attempts. */
+  function reconnectByHand() {
+    cancelReconnect();
+    void connect(null);
+  }
 
   /** Pop-out window: takes over a session that a tab connected, then fits it to this window. */
   const adopt = useCallback(
@@ -544,9 +565,12 @@ export function DesktopTab({
     if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
     if (!inWindow && (e.key === "r" || e.key === "R")) {
       e.preventDefault();
-      void connect(null);
+      reconnectByHand();
+    } else if (e.key === "Escape") {
+      if (cancelReconnect()) e.preventDefault();
     } else if (e.key === "Enter") {
       e.preventDefault();
+      cancelReconnect();
       onClose();
     }
   }
@@ -710,7 +734,7 @@ export function DesktopTab({
           </button>
         ) : ended ? (
           <>
-            <button type="button" onClick={() => void connect(null)}>
+            <button type="button" onClick={reconnectByHand}>
               Reconnect
             </button>
             <button type="button" onClick={onClose}>
@@ -724,6 +748,16 @@ export function DesktopTab({
         )}
       </div>
 
+      {countdown && (
+        <ReconnectBar
+          countdown={countdown}
+          onNow={reconnectNow}
+          onCancel={() => {
+            cancelReconnect();
+            viewportRef.current?.focus();
+          }}
+        />
+      )}
       {showInfo && info && <InfoPanel rdp={info.rdp} vnc={info.vnc} desktop={desktop} tunnel={tunnel} />}
 
       <div className="session-body">
@@ -763,7 +797,11 @@ export function DesktopTab({
                 {ended && (
                   <>
                     <br />
-                    {inWindow ? "Press Enter to close this window." : "Press R to reconnect or Enter to close this tab."}
+                    {inWindow
+                      ? "Press Enter to close this window."
+                      : countdown
+                        ? `Reconnecting in ${countdown.secondsLeft} s. Press R to reconnect now, Esc to stop, or Enter to close this tab.`
+                        : "Press R to reconnect or Enter to close this tab."}
                   </>
                 )}
               </p>

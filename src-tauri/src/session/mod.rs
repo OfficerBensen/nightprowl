@@ -758,6 +758,12 @@ impl Tunnel {
     }
 
     /// Disconnects the hops, innermost first.
+    /// Whether a hop's connection has gone away (a VNC session over the tunnel then sees
+    /// only an end of stream, which alone would look like the server closing it).
+    pub(crate) fn is_lost(&self) -> bool {
+        self.hops.iter().any(Handle::is_closed)
+    }
+
     pub(crate) async fn close(self) {
         for hop in self.hops.into_iter().rev() {
             let _ = hop.disconnect(Disconnect::ByApplication, "", "en").await;
@@ -935,6 +941,11 @@ async fn run_ssh(
 
     let mut decoder = Utf8Decoder::default();
     let mut exit_status = None;
+    // Set when the connection went away under the shell: the channel vanished without the
+    // server closing it or reporting an exit, or a write failed. Not set when the user
+    // closed the session, the shell exited, or the server closed the channel.
+    let mut lost = false;
+    let mut shell_ended = false;
     loop {
         tokio::select! {
             msg = channel.wait() => match msg {
@@ -942,13 +953,19 @@ async fn run_ssh(
                     emit.data(decoder.decode(&data));
                 }
                 Some(ChannelMsg::ExitStatus { exit_status: s }) => exit_status = Some(s),
-                Some(ChannelMsg::Close) | None => break,
+                Some(ChannelMsg::ExitSignal { .. }) => shell_ended = true,
+                Some(ChannelMsg::Close) => break,
+                None => {
+                    lost = exit_status.is_none() && !shell_ended;
+                    break;
+                }
                 Some(_) => {}
             },
             cmd = rx.recv() => match cmd {
                 Some(SessionCmd::Input(bytes)) => {
                     if let Err(e) = channel.data_bytes(bytes).await {
                         tracing::warn!(session = %id, error = %e, "ssh write failed");
+                        lost = true;
                         break;
                     }
                 }
@@ -969,6 +986,11 @@ async fn run_ssh(
     drop(running_forwards);
     let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
     tunnel.close().await;
+    if lost {
+        tracing::warn!(session = %id, "ssh connection lost");
+        emit.fail(SessionError::connection_lost("the connection was lost"));
+        return;
+    }
     tracing::info!(session = %id, ?exit_status, "ssh disconnected");
     emit.status(&SessionStatus::Closed { exit_status });
 }

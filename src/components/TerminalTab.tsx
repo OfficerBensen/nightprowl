@@ -17,7 +17,9 @@ import {
   type SessionStatus,
 } from "../lib/ipc";
 import { fontSizeKey, getAppearance, stepFontSize, terminalTheme, useAppearance } from "../lib/appearance";
+import { useAutoReconnect } from "../lib/reconnect";
 import { FilesPanel } from "./FilesPanel";
+import { ReconnectBar } from "./ReconnectBar";
 import { HostKeyDialog, JumpSecretDialog, SecretDialog, type SecretKind } from "./SessionDialogs";
 
 interface Props {
@@ -66,6 +68,13 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [showFiles, setShowFiles] = useState(connection.protocol === "sftp");
   const appearance = useAppearance();
+  const connectRef = useRef<(secret: string | null) => Promise<void>>(async () => undefined);
+  const {
+    countdown,
+    onStatus: reconnectOnStatus,
+    cancel: cancelReconnect,
+    now: reconnectNow,
+  } = useAutoReconnect(() => void connectRef.current(null));
 
   useEffect(() => {
     connRef.current = connection;
@@ -115,13 +124,21 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
           message: `The server rejected the password for "${connRef.current.username}". Check it and try again.`,
         });
     }
-    if (s.state === "closed" || s.state === "error") {
+    const reconnect = reconnectOnStatus(s);
+    if (reconnect === "start") {
+      termRef.current?.write(
+        "\r\n\x1b[90m[connection lost] Reconnecting automatically. " +
+          "Press R to reconnect now, Esc to stop, or Enter to close this tab.\x1b[0m\r\n",
+      );
+    } else if (reconnect === "retry" && s.state === "error") {
+      termRef.current?.write(`\x1b[90m[still unreachable: ${s.error.message}] Trying again.\x1b[0m\r\n`);
+    } else if (s.state === "closed" || s.state === "error") {
       termRef.current?.write(
         `\r\n\x1b[90m[${s.state === "closed" ? "disconnected" : "connection failed"}] ` +
           `Press R to reconnect or Enter to close this tab.\x1b[0m\r\n`,
       );
     }
-  }, []);
+  }, [reconnectOnStatus]);
 
   const connect = useCallback(
     async (secret: string | null) => {
@@ -161,6 +178,16 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
     },
     [applyStatus, endSession],
   );
+
+  useEffect(() => {
+    connectRef.current = connect;
+  }, [connect]);
+
+  /** A reconnect the user asked for: it starts its own count of automatic attempts. */
+  const reconnectByHand = useCallback(() => {
+    cancelReconnect();
+    void connect(null);
+  }, [cancelReconnect, connect]);
 
   // Create the terminal once, then connect (or ask for the password first).
   useEffect(() => {
@@ -218,9 +245,13 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
       } else if (endedRef.current) {
         if (data === "r" || data === "R") {
           endedRef.current = false;
-          void connect(null);
+          reconnectByHand();
+        } else if (data === "\x1b") {
+          if (cancelReconnect())
+            term.write("\x1b[90m[stopped reconnecting] Press R to reconnect or Enter to close this tab.\x1b[0m\r\n");
         } else if (data === "\r") {
           endedRef.current = false;
+          cancelReconnect();
           onCloseRef.current();
         }
       }
@@ -250,7 +281,7 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [connect, endSession]);
+  }, [cancelReconnect, connect, endSession, reconnectByHand]);
 
   // Follow appearance changes; a new font size changes the grid, which the resize handler sends to the server.
   useEffect(() => {
@@ -342,7 +373,7 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
           Info
         </button>
         {ended ? (
-          <button type="button" onClick={() => void connect(null)}>
+          <button type="button" onClick={reconnectByHand}>
             Reconnect
           </button>
         ) : (
@@ -352,6 +383,16 @@ export function TerminalTab({ connection, active, onState, onClose }: Props) {
         )}
       </div>
 
+      {countdown && (
+        <ReconnectBar
+          countdown={countdown}
+          onNow={reconnectNow}
+          onCancel={() => {
+            cancelReconnect();
+            termRef.current?.focus();
+          }}
+        />
+      )}
       {algorithms && algorithms.legacy.length > 0 && (
         <p className="session-warning" role="alert">
           Weak algorithms in use: {algorithms.legacy.join(", ")}. The server does not support the Modern profile.

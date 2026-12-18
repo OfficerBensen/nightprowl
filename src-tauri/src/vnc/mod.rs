@@ -436,13 +436,20 @@ pub async fn run(
         (width, height),
     )
     .await;
+    // Through SSH, a lost hop shows up here only as an end of stream.
+    let tunnel_lost = tunnel.is_lost();
     tunnel.close().await;
     match ended {
+        Ok(EndReason::Server) if tunnel_lost => {
+            tracing::warn!(session = %id, "vnc ssh tunnel lost");
+            emit.fail(SessionError::connection_lost("the SSH tunnel was lost"));
+        }
         Ok(reason) => {
             tracing::info!(session = %id, ?reason, "vnc disconnected");
             emit.status(&SessionStatus::Closed { exit_status: None });
         }
-        Err(e) => emit.fail(e),
+        Err(e) if tunnel_lost => emit.fail(SessionError::connection_lost(e.message)),
+        Err(e) => emit.fail(e.after_connect()),
     }
 }
 

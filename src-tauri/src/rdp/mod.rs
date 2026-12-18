@@ -504,7 +504,7 @@ pub async fn run(
             tracing::info!(session = %id, ?reason, "rdp disconnected");
             emit.status(&SessionStatus::Closed { exit_status: None });
         }
-        Err(e) => emit.fail(e),
+        Err(e) => emit.fail(e.after_connect()),
     }
 }
 

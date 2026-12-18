@@ -210,6 +210,60 @@ async fn integration_rejected_host_key_fails() {
     assert_eq!(capture.last_status()["error"]["kind"], "host_key_rejected");
 }
 
+/// A session whose network goes away is reported as `connection_lost` (the frontend then
+/// reconnects on its own), not as an ordinary disconnect. The connection runs through a
+/// local TCP relay that the test cuts.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the local OpenSSH container"]
+async fn integration_dropped_connection_is_reported_as_lost() {
+    let server = connection(CryptoProfile::Modern);
+    let relay = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let relay_port = relay.local_addr().unwrap().port();
+    let target = format!("{}:{}", server.host, server.port);
+    let relay_task = tokio::spawn(async move {
+        let (mut inbound, _) = relay.accept().await.unwrap();
+        let mut outbound = tokio::net::TcpStream::connect(target).await.unwrap();
+        let _ = tokio::io::copy_bidirectional(&mut inbound, &mut outbound).await;
+    });
+
+    let manager = Arc::new(SessionManager::default());
+    let capture = Arc::new(Capture::default());
+    let id = Uuid::new_v4();
+    manager
+        .open_ssh(
+            capture.clone(),
+            Arc::new(Db::open_in_memory().unwrap()),
+            OpenParams {
+                id,
+                connection: Connection {
+                    port: relay_port,
+                    ..server
+                },
+                secret: Some(Zeroizing::new("nightprowl".into())),
+                cols: 80,
+                rows: 24,
+                jump_hosts: Vec::new(),
+            },
+        )
+        .unwrap();
+    assert!(wait_for(&capture, |c| c.has(":hostkey")).await);
+    manager.answer_host_key(id, true).unwrap();
+    assert!(
+        wait_for(&capture, |c| c.states().iter().any(|s| s == "connected")).await,
+        "not connected: {:?}",
+        capture.states()
+    );
+
+    // Cutting the relay closes both of its sockets, as a dropped network would.
+    relay_task.abort();
+    assert!(
+        wait_for(&capture, |c| c.states().iter().any(|s| s == "error")).await,
+        "the drop was not noticed: {:?}",
+        capture.states()
+    );
+    assert_eq!(capture.last_status()["error"]["kind"], "connection_lost");
+}
+
 /// Opens a session and answers any host-key prompt with `accept`. Returns the capture
 /// once the session is connected, failed or closed.
 async fn open_once(

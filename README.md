@@ -18,6 +18,7 @@ Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript fron
 **Sessions**
 - Many concurrent sessions, each in its own tab; close, reorder and reconnect tabs
 - After a session ends, press **R** to reconnect or **Enter** to close the tab
+- A tab that loses its connection reconnects on its own after a short countdown (**Esc** stops it)
 
 **SSH**
 - Password, private key (with passphrase), ssh-agent and smart-card (CAC/PIV) auth

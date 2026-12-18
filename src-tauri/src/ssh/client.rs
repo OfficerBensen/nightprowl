@@ -49,6 +49,29 @@ impl SessionError {
             message: message.into(),
         }
     }
+
+    /// The kind for a session that was connected and then lost the network: the frontend
+    /// reconnects on its own after a countdown. A logout, exit or server-ended session never
+    /// has this kind, and neither does a failure to connect.
+    pub const CONNECTION_LOST: &'static str = "connection_lost";
+
+    /// A connected session that lost its connection.
+    pub fn connection_lost(message: impl Into<String>) -> Self {
+        SessionError::new(Self::CONNECTION_LOST, message)
+    }
+
+    /// Turns a network failure in a connected session into `connection_lost`; other
+    /// failures (protocol errors, for example) keep their kind.
+    pub fn after_connect(self) -> Self {
+        if self.kind == "network" {
+            SessionError {
+                kind: Self::CONNECTION_LOST,
+                ..self
+            }
+        } else {
+            self
+        }
+    }
 }
 
 /// Algorithms negotiated in the key exchange, for the tab's info panel and the log.
@@ -817,6 +840,19 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_network_failures_after_connect_count_as_lost() {
+        let lost = SessionError::new("network", "connection lost: reset").after_connect();
+        assert_eq!(lost.kind, SessionError::CONNECTION_LOST);
+        assert_eq!(lost.message, "connection lost: reset");
+        assert_eq!(
+            SessionError::new("protocol", "bad pdu")
+                .after_connect()
+                .kind,
+            "protocol"
+        );
+    }
 
     fn negotiated(kex: &str, key: &str, cipher: &str, mac: &str) -> NegotiatedAlgorithms {
         let mut a = NegotiatedAlgorithms {

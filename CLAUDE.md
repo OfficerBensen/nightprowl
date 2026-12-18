@@ -118,6 +118,7 @@ Show the negotiated algorithms in the session tab's info panel.
 \- Modules: db/, secrets/, ssh/, sftp/, session/, rdp/, vnc/, smartcard/, commands/.
 - Smart cards (smartcard/): the PKCS#11 module path is an app setting (db/settings.rs, app_settings table), set only from the Smart cards dialog and never imported, because loading a module runs its code; empty means auto-detect OpenSC/ActivClient. The PIN is used once for C_Login and zeroized; the logged-in PKCS#11 session is the "card session". A watcher thread closes it when the card is removed, and lock_smart_cards (the app lock) logs out of all cards.
 - Shared clipboard (clipboard.rs, arboard; rdp/clipboard.rs over CLIPRDR; ServerCutText/ClientCutText in vnc/): text only, per connection (shared_clipboard, off by default, turned off on import). The backend reads and writes the OS clipboard itself; clipboard text never reaches the frontend or the logs, and copies it keeps are zeroized. Remote to local whenever the server announces a copy; local to remote only when the desktop gets focus (desktop_clipboard_sync).
+- Automatic reconnect (src/lib/reconnect.ts): a connected session whose network goes away fails with error kind `connection_lost` (ssh/client.rs SessionError::after_connect / connection_lost): SSH when the channel vanishes without a close or exit status, or a write fails; RDP/VNC on a network error once active, or VNC when its SSH tunnel died. Only that kind starts the countdown (5, 10, 20, 30, 30 s); a `network` failure while reconnecting retries, anything else stops. Tabs only, not pop-out windows; no secret is kept for it.
 - RDP smart-card connections use TLS only (no NLA): the reader is redirected over RDPDR through our PC/SC backend (rdp/scard.rs), and the user enters the PIN on the server's sign-in screen; APDUs are never logged. RDPDR needs the RDPSND channel too (a no-op backend). Linux builds need libpcsclite-dev.
 
 
@@ -173,7 +174,7 @@ All of these are planned for 0.3.0. Tick each one off here when it lands.
 
 \- \[x] Offer "tunnel over SSH" for unencrypted VNC connections (builds on port forwarding)
 
-\- \[ ] Automatic reconnect with a short countdown when a session drops
+\- \[x] Automatic reconnect with a short countdown when a session drops
 
 \- \[ ] Code signing for release builds (Windows Authenticode, macOS Developer ID + notarization)
 
