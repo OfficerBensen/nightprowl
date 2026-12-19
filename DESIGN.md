@@ -47,7 +47,12 @@ typography:
   title:
     fontFamily: "Segoe UI, system-ui, -apple-system, Roboto, sans-serif"
     fontSize: "1.1538rem"
-    fontWeight: 700
+    fontWeight: 600
+  lead:
+    fontFamily: "Segoe UI, system-ui, -apple-system, Roboto, sans-serif"
+    fontSize: "1.0769rem"
+    fontWeight: 400
+    lineHeight: 1.5
   body:
     fontFamily: "Segoe UI, system-ui, -apple-system, Roboto, sans-serif"
     fontSize: "1rem"
@@ -199,16 +204,19 @@ A cool, low-chroma navy stack with a single warm amber light and a small semanti
 **UI Font:** the operating system's own (Segoe UI, system-ui, -apple-system, Roboto, sans-serif), so the app feels at home on each OS.
 **Mono Font:** Cascadia Mono, Consolas, Menlo, monospace, for terminals, paths, fingerprints, algorithm names, snippets and key hints.
 
-All sizes are rem against the user's window text size (`--ui-font-size`, 13px by default, 10 to 22px); the terminal has its own size (14px default). Never set a pixel font size.
+All sizes are rem against the user's window text size (`--ui-font-size`, 13px by default, 10 to 22px); the terminal has its own size (14px default). Body text sits below the usual 16px web floor on purpose: this is a dense all-day tool and the user sets the size. Every font size in the CSS is one of the role variables below (`--text-tag` to `--text-display`); only Unicode glyph icons (+, ×, carets) keep their own optical sizes. Never set a pixel font size or a new rem step.
 
 ### Hierarchy
-- **Display** (700, 2.3077rem, 0.5px tracking): the app name on the start page only.
-- **Headline** (600, 1.3077rem): editor page headings ("New connection").
-- **Title** (700, 1.1538rem): dialog headings; the quick-connect input uses the same size.
-- **Body** (400, 1rem, 1.5 line-height in dialogs): everything else, inputs included.
-- **Label** (400, 0.9231rem, muted): field labels, legends, hints, file-panel actions.
-- **Group heading** (400, 0.8462rem, uppercase, 0.6px tracking, muted): folder names in the connection tree.
-- **Tag** (700, 0.8462rem, 0.3 to 0.4px tracking, badges uppercase): protocol tags and security badges.
+- **Display** (`--text-display`, 700, 2.3077rem, 0.5px tracking): the app name on the start page only.
+- **Headline** (`--text-headline`, 600, 1.3077rem): editor page headings and the wordmark (700).
+- **Title** (`--text-title`, 600, 1.1538rem): dialog headings; the quick-connect input uses the same size.
+- **Lead** (`--text-lead`, 400, 1.0769rem, 1.5 line-height): the start page's line and tips, held to 68ch with space between tips rather than inside them.
+- **Body** (`--text-body`, 400, 1rem, 1.5 line-height in dialogs): everything else, inputs, toolbar links and fingerprints included.
+- **Label / small** (`--text-small`, 400, 0.9231rem, usually muted): field labels, legends, hints (75ch at most), secondary lines, dense tables (file list, session info), transfer details, inline mono code.
+- **Group heading** (`--text-tag`, 400, uppercase, 0.6px tracking, muted): folder names in the connection tree.
+- **Tag** (`--text-tag`, 700, 0.8462rem, 0.3 to 0.4px tracking, badges uppercase): protocol tags, security badges, kbd hints, counts, transfer states.
+
+Headings take one weight, 600; 700 is kept for the display name, the wordmark and tags. Headings use `text-wrap: balance` and prose `text-wrap: pretty`.
 
 Numbers that change in place (countdowns, zoom level, file sizes, steppers) use tabular figures.
 
@@ -245,7 +253,7 @@ Plain and compact. A raised-panel fill with a 1px border, 6px radius and 5px 10p
 Field-coloured, 1px Field Border, 6px radius, 6px 8px padding, full width. Focus swaps the border to accent text rather than adding a ring. Labels sit above in Label style; hints below in muted Label. Placeholders use the muted colour, never the browser grey.
 
 ### Navigation: tabs and bars
-The tab bar is a strip of bordered cells (36px tall, at most 220px wide) with a status dot, the label and a close glyph. The active tab takes the window background and the 2px accent top edge, so it joins the page beneath it. The app bar is a row of link buttons beside the logo mark, with icon buttons at the far end.
+The tab bar is a strip of bordered cells (36px tall, at most 220px wide) with a status dot, the label and a close glyph. The active tab takes the window background and the 2px accent top edge, so it joins the page beneath it. The app bar is a row of link buttons beside the logo mark, with icon buttons at the far end. Link buttons that do not fit (a large text size or a narrow window) move, from the end, into a More menu (a panel-coloured list with the floating shadow, opening under More), so no tool is ever clipped.
 
 ### Connection tree rows
 Each row is a protocol tag, the name with a muted host line beneath, and a "go" glyph that appears in accent on hover or selection. Folder headings are uppercase muted group headings with a caret and count.

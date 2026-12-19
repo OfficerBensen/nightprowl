@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-19T02:15:37.995Z",
+  "generatedAt": "2026-12-19T02:28:53.325Z",
   "title": "Design System: Nightprowl",
   "extensions": {
     "colorMeta": {
@@ -251,6 +251,10 @@
         "displayName": "Title",
         "purpose": "Dialog headings and the quick-connect input."
       },
+      "lead": {
+        "displayName": "Lead",
+        "purpose": "The start page line and tips."
+      },
       "body": {
         "displayName": "Body",
         "purpose": "All other text, inputs included."
@@ -405,7 +409,7 @@
       "refersTo": "dialog",
       "description": "Modal dialog, here the changed-host-key danger variant.",
       "html": "<div class=\"ds-dialog ds-dialog-danger\"><h3>Host key changed</h3><p>The key for web-01 is not the one you trusted.</p><code>SHA256:9f2c&hellip;a81e</code><div class=\"ds-dialog-foot\"><button class=\"ds-d-btn\">Cancel</button></div></div>",
-      "css": ".ds-dialog { width: 420px; background: var(--panel, #121621); border: 1px solid var(--border, #242a3a); border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 20px 60px var(--shadow, rgb(0 0 0 / .6)); font: 13px/1.5 'Segoe UI', system-ui, sans-serif; color: var(--text, #d7dae0); } .ds-dialog h3 { margin: 0; font-size: 15px; font-weight: 700; } .ds-dialog p { margin: 0; } .ds-dialog code { font-family: 'Cascadia Mono', Consolas, Menlo, monospace; font-size: 12px; color: var(--accent-text, #ffc430); } .ds-dialog-danger { border-color: var(--danger, #ff6b6b); } .ds-dialog-danger h3 { color: var(--danger, #ff6b6b); } .ds-dialog-foot { display: flex; justify-content: flex-end; } .ds-d-btn { font: inherit; color: var(--text, #d7dae0); background: var(--panel2, #171c29); border: 1px solid var(--border, #242a3a); border-radius: 6px; padding: 5px 10px; cursor: pointer; } .ds-d-btn:hover { background: var(--hover, #1d2333); } .ds-d-btn:focus-visible { outline: 2px solid var(--accent-text, #ffc430); outline-offset: 1px; } .ds-d-btn:active { background: var(--selected, #252c3f); }"
+      "css": ".ds-dialog { width: 420px; background: var(--panel, #121621); border: 1px solid var(--border, #242a3a); border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 20px 60px var(--shadow, rgb(0 0 0 / .6)); font: 13px/1.5 'Segoe UI', system-ui, sans-serif; color: var(--text, #d7dae0); } .ds-dialog h3 { margin: 0; font-size: 15px; font-weight: 600; } .ds-dialog p { margin: 0; } .ds-dialog code { font-family: 'Cascadia Mono', Consolas, Menlo, monospace; font-size: 12px; color: var(--accent-text, #ffc430); } .ds-dialog-danger { border-color: var(--danger, #ff6b6b); } .ds-dialog-danger h3 { color: var(--danger, #ff6b6b); } .ds-dialog-foot { display: flex; justify-content: flex-end; } .ds-d-btn { font: inherit; color: var(--text, #d7dae0); background: var(--panel2, #171c29); border: 1px solid var(--border, #242a3a); border-radius: 6px; padding: 5px 10px; cursor: pointer; } .ds-d-btn:hover { background: var(--hover, #1d2333); } .ds-d-btn:focus-visible { outline: 2px solid var(--accent-text, #ffc430); outline-offset: 1px; } .ds-d-btn:active { background: var(--selected, #252c3f); }"
     }
   ],
   "narrative": {
