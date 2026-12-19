@@ -110,7 +110,8 @@ const LIGHT_STATUS = {
   dangerBg: "#fde8e8",
   dangerBgHover: "#fbd5d5",
   dangerText: "#a31515",
-  ok: "#1b8a4c",
+  // At least 4.5:1 on okBg and on every light panel (the SFTP tag and FIPS badge are small bold text).
+  ok: "#15703d",
   okBg: "#e2f4ea",
   warn: "#9a5600",
   warnBg: "#fff4e5",

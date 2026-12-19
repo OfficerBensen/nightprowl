@@ -82,6 +82,8 @@ input, select, textarea {
   border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; width: 100%; outline: none;
 }
 input:focus, select:focus, textarea:focus { border-color: var(--accent-text); }
+/* The browser default grey is under 4.5:1 on dark fields; muted passes on every palette's field. */
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; }
 textarea { resize: vertical; }
 
@@ -275,6 +277,8 @@ label.check input { width: auto; margin-top: 2px; accent-color: var(--accent); }
 .pane-slot { position: absolute; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .pane-divider { position: absolute; z-index: 5; }
 .pane-divider::after { content: ""; position: absolute; background: var(--border); }
+.pane-divider:focus-visible { outline: none; }
+.pane-divider:focus-visible::after { background: var(--accent-text); box-shadow: 0 0 0 1px var(--accent-text); }
 .pane-divider:hover::after, .resizing-row .pane-divider-row::after, .resizing-column .pane-divider-column::after { background: var(--accent); }
 .pane-divider-row { width: 7px; margin-left: -3px; cursor: col-resize; }
 .pane-divider-row::after { top: 0; bottom: 0; left: 3px; width: 1px; }

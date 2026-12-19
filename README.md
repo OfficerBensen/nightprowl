@@ -19,7 +19,7 @@ Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript fron
 - Import and export as JSON (secrets are never exported)
 
 **Sessions**
-- Many concurrent sessions, each in its own tab; close, reorder and reconnect tabs
+- Many concurrent sessions, each in its own tab; close, reorder (drag, or **Ctrl+Shift+PageUp/PageDown** on a focused tab) and reconnect tabs
 - After a session ends, press **R** to reconnect or **Enter** to close the tab
 - A tab that loses its connection reconnects on its own after a short countdown (**Esc** stops it)
 
@@ -29,7 +29,7 @@ Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript fron
 - Host key verification with a known-hosts store and clear first-connect and key-changed prompts
 - Negotiated algorithms shown in the session tab's info panel
 - Optional X11 forwarding per connection (off by default)
-- Split a terminal tab into panes, each its own session of the same connection: **Split right** (**Alt+Shift+Plus**) or **Split down** (**Alt+Shift+Minus**); drag a divider to resize it, double-click it to share evenly
+- Split a terminal tab into panes, each its own session of the same connection: **Split right** (**Alt+Shift+Plus**) or **Split down** (**Alt+Shift+Minus**); drag a divider (or focus it and use the arrow keys) to resize it, double-click it (or press **Home**) to share evenly
 - **Broadcast** (**Ctrl+Shift+B**) types into every terminal that has it on, in any tab or pane; a banner and a colored frame show which ones
 - Saved command snippets (**Snippets** in the app bar): **Ctrl+Shift+S** in a terminal types one, **Ctrl+Enter** runs it
 

@@ -331,6 +331,33 @@ export default function App() {
     window.addEventListener("mouseup", up);
   }
 
+  /** Arrow keys move a focused divider (Shift for bigger steps); Home puts it back in the middle. */
+  function dividerKey(e: React.KeyboardEvent, pageId: string, d: Divider) {
+    const row = d.direction === "row";
+    const step = e.shiftKey ? 0.1 : 0.02;
+    let ratio: number;
+    if (e.key === (row ? "ArrowLeft" : "ArrowUp")) ratio = d.ratio - step;
+    else if (e.key === (row ? "ArrowRight" : "ArrowDown")) ratio = d.ratio + step;
+    else if (e.key === "Home") ratio = 0.5;
+    else return;
+    e.preventDefault();
+    setPages((list) => list.map((p) => (p.id === pageId ? { ...p, layout: setRatio(p.layout, d.path, ratio) } : p)));
+  }
+
+  /** Ctrl+Shift+PageUp/PageDown on a focused tab moves it one place left or right (the keyboard way to reorder). */
+  function tabMoveKey(e: React.KeyboardEvent, pageId: string) {
+    if (!e.ctrlKey || !e.shiftKey || e.altKey || (e.key !== "PageUp" && e.key !== "PageDown")) return;
+    e.preventDefault();
+    const from = pages.findIndex((p) => p.id === pageId);
+    const to = from + (e.key === "PageUp" ? -1 : 1);
+    if (from < 0 || to < 0 || to >= pages.length) return;
+    setPages((list) => reorder(list, from, to));
+    // Moving the element in the DOM drops its focus; put it back once React has placed it.
+    requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>(`.tab-label[data-page="${pageId}"]`)?.focus();
+    });
+  }
+
   const setTabState = useCallback((tabId: string, state: SessionState) => {
     setTabs((list) => list.map((t) => (t.tabId === tabId && t.state !== state ? { ...t, state } : t)));
   }, []);
@@ -496,7 +523,10 @@ export default function App() {
                   type="button"
                   role="tab"
                   className="tab-label"
+                  data-page={page.id}
                   aria-selected={activePage === page.id}
+                  aria-keyshortcuts="Control+Shift+PageUp Control+Shift+PageDown"
+                  onKeyDown={(e) => tabMoveKey(e, page.id)}
                   title={members.map(target).join("\n") + (broadcasting ? "\nBroadcast typing is on" : "")}
                   onClick={() => setActivePage(page.id)}
                 >
@@ -579,8 +609,14 @@ export default function App() {
                     style={style}
                     role="separator"
                     aria-orientation={row ? "vertical" : "horizontal"}
-                    title="Drag to resize; double-click to share evenly"
+                    aria-label={row ? "Resize the panes side by side" : "Resize the panes above and below"}
+                    aria-valuemin={10}
+                    aria-valuemax={90}
+                    aria-valuenow={Math.round(d.ratio * 100)}
+                    tabIndex={0}
+                    title="Drag or use the arrow keys to resize; double-click or Home to share evenly"
                     onMouseDown={(e) => dragDivider(e, p.id, d)}
+                    onKeyDown={(e) => dividerKey(e, p.id, d)}
                     onDoubleClick={() =>
                       setPages((list) => list.map((x) => (x.id === p.id ? { ...x, layout: setRatio(x.layout, d.path, 0.5) } : x)))
                     }
