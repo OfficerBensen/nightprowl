@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { useModalFocus } from "../lib/modalFocus";
 import { errorMessage, ipc, type CardStatus } from "../lib/ipc";
 
 /** Shows the PKCS#11 module and inserted cards, lets you choose the module, and locks every card. */
 export function SmartCardDialog({ onClose }: { onClose: () => void }) {
+  const trap = useModalFocus();
   const [status, setStatus] = useState<CardStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [path, setPath] = useState("");
@@ -60,7 +62,7 @@ export function SmartCardDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="overlay overlay-window" role="dialog" aria-modal="true" aria-labelledby="smart-cards-title">
+    <div className="overlay overlay-window" role="dialog" aria-modal="true" ref={trap} aria-labelledby="smart-cards-title">
       <div className="dialog known-hosts">
         <h3 id="smart-cards-title">Smart cards</h3>
         <p className="hint">

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useModalFocus } from "./lib/modalFocus";
 import { listen } from "@tauri-apps/api/event";
 import eyes from "./assets/eyes.png";
 import { ConnectionEditor } from "./components/ConnectionEditor";
@@ -57,6 +58,16 @@ interface Page {
 function onePane(tabId: string): Page {
   return { id: crypto.randomUUID(), layout: { kind: "pane", id: tabId }, focus: tabId };
 }
+
+/** A session's state in words, for the tab's accessible name and tooltip (the dot alone is colour and shape). */
+const STATE_WORDS: Record<SessionState, string> = {
+  connecting: "connecting",
+  hostKey: "waiting for host key",
+  authenticating: "signing in",
+  connected: "connected",
+  closed: "closed",
+  error: "error",
+};
 
 function reorder<T>(list: T[], from: number, to: number): T[] {
   const next = [...list];
@@ -344,8 +355,30 @@ export default function App() {
     setPages((list) => list.map((p) => (p.id === pageId ? { ...p, layout: setRatio(p.layout, d.path, ratio) } : p)));
   }
 
+  /** Arrow keys, Home and End move focus between the tabs (the tab list is one Tab stop); Enter or Space opens one. */
+  function tabListKey(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    const list = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')];
+    const at = list.indexOf(document.activeElement as HTMLElement);
+    if (at < 0 || list.length === 0) return;
+    e.preventDefault();
+    const next =
+      e.key === "Home" ? 0 : e.key === "End" ? list.length - 1 : (at + (e.key === "ArrowLeft" ? -1 : 1) + list.length) % list.length;
+    list[next]?.focus();
+  }
+
   /** Ctrl+Shift+PageUp/PageDown on a focused tab moves it one place left or right (the keyboard way to reorder). */
   function tabMoveKey(e: React.KeyboardEvent, pageId: string) {
+    if (e.key === "Delete" && !e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey) {
+      // The keyboard way to close a tab (its × button is mouse only); focus goes to the tab that is shown next.
+      e.preventDefault();
+      closePage(pageId);
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>('.tabbar [role="tab"][tabindex="0"]')?.focus();
+      });
+      return;
+    }
     if (!e.ctrlKey || !e.shiftKey || e.altKey || (e.key !== "PageUp" && e.key !== "PageDown")) return;
     e.preventDefault();
     const from = pages.findIndex((p) => p.id === pageId);
@@ -475,13 +508,15 @@ export default function App() {
       )}
       {about && <AboutDialog info={about} onClose={() => setAbout(null)} />}
       <main className="workspace">
-        <div className="tabbar" role="tablist" aria-label="Sessions">
+        <div className="tabbar" role="tablist" aria-label="Sessions" onKeyDown={tabListKey}>
           {pages.length > 0 && (
             <button
               type="button"
               role="tab"
+              id="tab-home"
               className={`tab tab-home ${activePage === null ? "active" : ""}`}
               aria-selected={activePage === null}
+              tabIndex={activePage === null ? 0 : -1}
               onClick={() => setActivePage(null)}
             >
               Connections
@@ -499,9 +534,11 @@ export default function App() {
               return `${c.username ? `${c.username}@` : ""}${c.host}:${c.port}`;
             };
             const broadcasting = members.some((t) => broadcast.has(t.tabId));
+            const stateWord = STATE_WORDS[focused?.state ?? "closed"];
             return (
               <div
                 key={page.id}
+                role="presentation"
                 className={`tab ${activePage === page.id ? "active" : ""} ${dragPage === page.id ? "dragging" : ""}`}
                 draggable
                 onDragStart={(e) => {
@@ -522,23 +559,41 @@ export default function App() {
                 <button
                   type="button"
                   role="tab"
+                  id={`tab-${page.id}`}
                   className="tab-label"
                   data-page={page.id}
                   aria-selected={activePage === page.id}
-                  aria-keyshortcuts="Control+Shift+PageUp Control+Shift+PageDown"
+                  tabIndex={activePage === page.id ? 0 : -1}
+                  aria-keyshortcuts="Delete Control+Shift+PageUp Control+Shift+PageDown"
                   onKeyDown={(e) => tabMoveKey(e, page.id)}
-                  title={members.map(target).join("\n") + (broadcasting ? "\nBroadcast typing is on" : "")}
+                  title={
+                    `${stateWord[0]?.toUpperCase()}${stateWord.slice(1)}\n` +
+                    members.map(target).join("\n") +
+                    (broadcasting ? "\nBroadcast typing is on" : "")
+                  }
                   onClick={() => setActivePage(page.id)}
                 >
                   <span className={`dot dot-${focused?.state ?? "closed"}`} aria-hidden="true" />
                   {broadcasting && <BroadcastIcon />}
-                  {members.length > 1 && <span className="tab-panes" aria-label={`${members.length} panes`}>{members.length}</span>}
+                  {members.length > 1 && (
+                    <span className="tab-panes" aria-hidden="true">
+                      {members.length}
+                    </span>
+                  )}
                   {label}
+                  <span className="visually-hidden">
+                    , {stateWord}
+                    {members.length > 1 ? `, ${members.length} panes` : ""}
+                  </span>
                 </button>
+                {/* Mouse only: the keyboard closes the focused tab with Delete, so this stays out of the tab order and
+                    out of the tab list's accessibility tree (a tab list may hold only tabs). */}
                 <button
                   type="button"
                   className="tab-close"
-                  aria-label={`Close ${label}`}
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  title="Close (Delete)"
                   onClick={() => closePage(page.id)}
                 >
                   ×
@@ -555,7 +610,13 @@ export default function App() {
             </button>
           </div>
         )}
-        <div className="pages" ref={pagesRef} hidden={activePage === null}>
+        <div
+          className="pages"
+          ref={pagesRef}
+          hidden={activePage === null}
+          role="tabpanel"
+          aria-labelledby={activePage ? `tab-${activePage}` : undefined}
+        >
           {tabs.map((t) => {
             const page = pages.find((p) => panes(p.layout).includes(t.tabId));
             if (!page) return null;
@@ -625,7 +686,12 @@ export default function App() {
               }),
             )}
         </div>
-        <section className="pane" hidden={activePage !== null}>
+        <section
+          className="pane"
+          hidden={activePage !== null}
+          role={pages.length > 0 ? "tabpanel" : undefined}
+          aria-labelledby={pages.length > 0 ? "tab-home" : undefined}
+        >
           {pane.kind === "connection" && (pane.id === null || editing) ? (
             <ConnectionEditor
               key={paneKey}
@@ -707,11 +773,12 @@ function Welcome({ onNewConnection }: { onNewConnection: () => void }) {
 }
 
 function AboutDialog({ info, onClose }: { info: AppInfo; onClose: () => void }) {
+  const trap = useModalFocus();
   return (
     <div
       className="overlay overlay-window"
       role="dialog"
-      aria-modal="true"
+      aria-modal="true" ref={trap}
       aria-labelledby="about-title"
       onKeyDown={(e) => {
         if (e.key === "Escape") onClose();

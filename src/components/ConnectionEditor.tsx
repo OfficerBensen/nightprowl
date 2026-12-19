@@ -1,4 +1,5 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useModalFocus } from "../lib/modalFocus";
 import {
   AUTH_METHODS,
   DEFAULT_PORTS,
@@ -589,7 +590,7 @@ export function ConnectionEditor(props: Props) {
       </footer>
 
       {askSave && connection && (
-        <div className="overlay overlay-window" role="dialog" aria-modal="true" aria-labelledby="save-first-title">
+        <ModalOverlay labelledBy="save-first-title">
           <div className="dialog">
             <h3 id="save-first-title">Save changes before connecting?</h3>
             <p>
@@ -613,8 +614,18 @@ export function ConnectionEditor(props: Props) {
               </button>
             </div>
           </div>
-        </div>
+        </ModalOverlay>
       )}
     </form>
+  );
+}
+
+/** A window-wide modal overlay; its own component so the focus it returns to is the one from when it opened. */
+function ModalOverlay({ labelledBy, children }: { labelledBy: string; children: ReactNode }) {
+  const trap = useModalFocus();
+  return (
+    <div className="overlay overlay-window" role="dialog" aria-modal="true" ref={trap} aria-labelledby={labelledBy}>
+      {children}
+    </div>
   );
 }

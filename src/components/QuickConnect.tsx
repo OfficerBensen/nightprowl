@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useModalFocus } from "../lib/modalFocus";
 import { rankConnections, recentConnections, target } from "../lib/connectionSearch";
 import type { Connection, Folder } from "../lib/ipc";
 import { folderOptions } from "./folders";
@@ -15,6 +16,8 @@ interface Props {
 
 /** Ctrl+K: search saved connections and open one. Enter connects, Shift+Enter edits, Esc closes. */
 export function QuickConnect({ connections, folders, onConnect, onEdit, onClose }: Props) {
+  // App puts focus back itself when quick connect closes.
+  const trap = useModalFocus(false);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const [recent] = useState(recentConnections);
@@ -63,7 +66,7 @@ export function QuickConnect({ connections, folders, onConnect, onEdit, onClose 
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="dialog quick-connect" role="dialog" aria-modal="true" aria-label="Quick connect" onKeyDown={onKeyDown}>
+      <div className="dialog quick-connect" role="dialog" aria-modal="true" ref={trap} aria-label="Quick connect" onKeyDown={onKeyDown}>
         <input
           type="search"
           className="quick-input"

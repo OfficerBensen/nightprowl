@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
+import { useModalFocus } from "../lib/modalFocus";
 import { formatSize, plural } from "../lib/format";
 import {
   errorMessage,
@@ -352,8 +353,9 @@ export function FilesPanel({ sessionId, label }: Props) {
 }
 
 function ConflictDialog({ request, onAnswer }: { request: ConflictRequest; onAnswer: (d: ConflictDecision) => void }) {
+  const trap = useModalFocus();
   return (
-    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="conflict-title">
+    <div className="overlay" role="dialog" aria-modal="true" ref={trap} aria-labelledby="conflict-title">
       <div className="dialog">
         <h3 id="conflict-title">File already exists</h3>
         <p>

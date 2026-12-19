@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-18T21:56:48.620Z",
+  "generatedAt": "2026-12-19T02:15:37.995Z",
   "title": "Design System: Nightprowl",
   "extensions": {
     "colorMeta": {
@@ -70,6 +70,12 @@
         "displayName": "Border Hover",
         "canonical": "#3a4256"
       },
+      "midnight-field-border": {
+        "role": "neutral",
+        "displayName": "Field Border",
+        "canonical": "#636773",
+        "note": "Computed per palette as --field-border (3:1 on every surface)."
+      },
       "midnight-hover": {
         "role": "neutral",
         "displayName": "Hover",
@@ -99,6 +105,7 @@
         "role": "status",
         "displayName": "Connected Green",
         "canonical": "#4fd18b",
+        "note": "Light palettes: #15703d on #e2f4ea.",
         "tonalRamp": [
           "#0f2418",
           "#1d3328",
@@ -358,7 +365,7 @@
       "refersTo": "input",
       "description": "Labelled input with a hint.",
       "html": "<label class=\"ds-field\"><span>Host</span><input class=\"ds-input\" placeholder=\"server.example\"><small>Stored in the OS keyring, never in the app database.</small></label>",
-      "css": ".ds-field { display: flex; flex-direction: column; gap: 4px; color: var(--muted, #8a91a3); font: 12px 'Segoe UI', system-ui, sans-serif; } .ds-field small { font-size: 12px; } .ds-input { font: inherit; font-size: 13px; color: var(--text, #d7dae0); background: var(--field, #0d111a); border: 1px solid var(--border, #242a3a); border-radius: 6px; padding: 6px 8px; outline: none; } .ds-input:hover { border-color: var(--border-hover, #3a4256); } .ds-input:focus-visible, .ds-input:focus { border-color: var(--accent-text, #ffc430); } .ds-input:active { border-color: var(--accent-text, #ffc430); }"
+      "css": ".ds-field { display: flex; flex-direction: column; gap: 4px; color: var(--muted, #8a91a3); font: 12px 'Segoe UI', system-ui, sans-serif; } .ds-field small { font-size: 12px; } .ds-input { font: inherit; font-size: 13px; color: var(--text, #d7dae0); background: var(--field, #0d111a); border: 1px solid var(--field-border, #636773); border-radius: 6px; padding: 6px 8px; outline: none; } .ds-input:hover { border-color: var(--border-hover, #3a4256); } .ds-input:focus-visible, .ds-input:focus { border-color: var(--accent-text, #ffc430); } .ds-input:active { border-color: var(--accent-text, #ffc430); }"
     },
     {
       "name": "Session Tabs",
@@ -374,7 +381,7 @@
       "refersTo": "protocol-tag-ssh",
       "description": "Protocol tags and security badges.",
       "html": "<span class=\"ds-tag ds-ssh\">SSH</span> <span class=\"ds-tag ds-sftp\">SFTP</span> <span class=\"ds-tag ds-rdp\">RDP</span> <span class=\"ds-tag ds-vnc\">VNC</span> <span class=\"ds-tag ds-badge ds-warn\">Not encrypted</span> <span class=\"ds-tag ds-badge ds-ok\">FIPS</span>",
-      "css": ".ds-tag { display: inline-block; font: 700 9.5px 'Segoe UI', system-ui, sans-serif; letter-spacing: .3px; padding: 2px 4px; border-radius: 4px; min-width: 32px; text-align: center; } .ds-badge { text-transform: uppercase; letter-spacing: .4px; padding: 2px 5px; } .ds-ssh { background: var(--info-bg, #1e2a3d); color: var(--info, #7fb4ff); } .ds-sftp, .ds-ok { background: var(--ok-bg, #1d3328); color: var(--ok, #4fd18b); } .ds-rdp { background: var(--violet-bg, #2c2140); color: var(--violet, #c3a3ff); } .ds-vnc, .ds-warn { background: var(--warn-tag-bg, #3a2a17); color: var(--warn, #ffb347); }"
+      "css": ".ds-tag { display: inline-block; font: 700 11px 'Segoe UI', system-ui, sans-serif; letter-spacing: .3px; padding: 2px 4px; border-radius: 4px; min-width: 32px; text-align: center; } .ds-badge { text-transform: uppercase; letter-spacing: .4px; padding: 2px 5px; } .ds-ssh { background: var(--info-bg, #1e2a3d); color: var(--info, #7fb4ff); } .ds-sftp, .ds-ok { background: var(--ok-bg, #1d3328); color: var(--ok, #4fd18b); } .ds-rdp { background: var(--violet-bg, #2c2140); color: var(--violet, #c3a3ff); } .ds-vnc, .ds-warn { background: var(--warn-tag-bg, #3a2a17); color: var(--warn, #ffb347); }"
     },
     {
       "name": "Connection Row",
@@ -382,7 +389,7 @@
       "refersTo": "protocol-tag-ssh",
       "description": "A saved connection in the sidebar tree.",
       "html": "<div class=\"ds-conn\"><span class=\"ds-tag2\">SSH</span><span class=\"ds-conn-text\"><span>web-01</span><small>admin@10.0.4.11</small></span><button class=\"ds-go\" aria-label=\"Connect\">&#9654;</button></div>",
-      "css": ".ds-conn { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font: 13px 'Segoe UI', system-ui, sans-serif; color: var(--text, #d7dae0); } .ds-conn:hover { background: var(--panel2, #171c29); } .ds-conn:active { background: var(--selected, #252c3f); } .ds-tag2 { font-size: 9.5px; font-weight: 700; padding: 2px 4px; border-radius: 4px; min-width: 32px; text-align: center; background: var(--info-bg, #1e2a3d); color: var(--info, #7fb4ff); } .ds-conn-text { flex: 1; display: flex; flex-direction: column; min-width: 0; } .ds-conn-text small { color: var(--muted, #8a91a3); font-size: 11.5px; } .ds-go { background: none; border: none; color: var(--accent-text, #ffc430); font-size: 11px; opacity: 0; cursor: pointer; } .ds-conn:hover .ds-go, .ds-go:focus-visible { opacity: 1; } .ds-go:focus-visible { outline: 2px solid var(--accent-text, #ffc430); outline-offset: 1px; }"
+      "css": ".ds-conn { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font: 13px 'Segoe UI', system-ui, sans-serif; color: var(--text, #d7dae0); } .ds-conn:hover { background: var(--panel2, #171c29); } .ds-conn:active { background: var(--selected, #252c3f); } .ds-tag2 { font-size: 11px; font-weight: 700; padding: 2px 4px; border-radius: 4px; min-width: 32px; text-align: center; background: var(--info-bg, #1e2a3d); color: var(--info, #7fb4ff); } .ds-conn-text { flex: 1; display: flex; flex-direction: column; min-width: 0; } .ds-conn-text small { color: var(--muted, #8a91a3); font-size: 11.5px; } .ds-go { background: none; border: none; color: var(--accent-text, #ffc430); font-size: 11px; opacity: 0; cursor: pointer; } .ds-conn:hover .ds-go, .ds-go:focus-visible { opacity: 1; } .ds-go:focus-visible { outline: 2px solid var(--accent-text, #ffc430); outline-offset: 1px; }"
     },
     {
       "name": "Warning Banner",

@@ -6,6 +6,8 @@
   --panel2: #171c29;
   --border: #242a3a;
   --border-hover: #3a4256;
+  /* Text field outline at 3:1 on every surface; computed per palette by appearance.ts. */
+  --field-border: #636773;
   --text: #d7dae0;
   --muted: #8a91a3;
   --accent: #ffc430;
@@ -56,6 +58,11 @@ html, body, #root { height: 100%; margin: 0; overflow: hidden; }
 .muted { color: var(--muted); }
 .error { color: var(--danger); }
 .spacer { flex: 1; }
+/* Read by screen readers, not shown. */
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; border: 0;
+}
 
 /* Controls */
 button {
@@ -79,7 +86,7 @@ button.link.accent { color: var(--accent-text); }
 
 input, select, textarea {
   font: inherit; color: var(--text); background: var(--field);
-  border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; width: 100%; outline: none;
+  border: 1px solid var(--field-border); border-radius: 6px; padding: 6px 8px; width: 100%; outline: none;
 }
 input:focus, select:focus, textarea:focus { border-color: var(--accent-text); }
 /* The browser default grey is under 4.5:1 on dark fields; muted passes on every palette's field. */
@@ -133,7 +140,7 @@ textarea { resize: vertical; }
 .conn-go:hover:not(:disabled) { color: var(--text); }
 
 .proto {
-  font-size: 0.7308rem; font-weight: 700; letter-spacing: .3px; padding: 2px 4px; border-radius: 4px;
+  font-size: 0.8462rem; font-weight: 700; letter-spacing: .3px; padding: 2px 4px; border-radius: 4px;
   min-width: 32px; text-align: center; flex-shrink: 0; background: var(--info-bg); color: var(--info);
 }
 .proto-ssh { background: var(--info-bg); color: var(--info); }
@@ -173,7 +180,7 @@ textarea { resize: vertical; }
 
 /* Badges */
 .badge {
-  font-size: 0.7308rem; font-weight: 700; text-transform: uppercase; letter-spacing: .4px;
+  font-size: 0.8462rem; font-weight: 700; text-transform: uppercase; letter-spacing: .4px;
   border-radius: 4px; padding: 2px 5px; flex-shrink: 0;
 }
 .badge-fips { background: var(--ok-bg); color: var(--ok); }
@@ -267,9 +274,11 @@ label.check input { width: auto; margin-top: 2px; accent-color: var(--accent); }
 .tab-close:hover:not(:disabled) { background: none; color: var(--text); }
 
 .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--muted); }
-.dot-connecting, .dot-hostKey, .dot-authenticating { background: var(--warn); }
+/* Each state has its own shape as well as colour: an open ring while on the way, a lit eye when connected,
+   a diamond on error, a plain grey dot when closed. The words are in the tab's accessible name and tooltip. */
+.dot-connecting, .dot-hostKey, .dot-authenticating { background: transparent; box-shadow: inset 0 0 0 2px var(--warn); }
 .dot-connected { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
-.dot-error { background: var(--danger); }
+.dot-error { background: var(--danger); border-radius: 1px; transform: rotate(45deg) scale(.9); }
 
 /* Tabs hold one or more session panes, placed by src/lib/layout.ts */
 .pages { position: relative; flex: 1; min-height: 0; }
@@ -287,7 +296,7 @@ label.check input { width: auto; margin-top: 2px; accent-color: var(--accent); }
 body.resizing-row, body.resizing-row * { cursor: col-resize !important; user-select: none; }
 body.resizing-column, body.resizing-column * { cursor: row-resize !important; user-select: none; }
 .tab-panes {
-  font-size: 0.7308rem; font-weight: 700; border-radius: 4px; padding: 0 5px; flex-shrink: 0;
+  font-size: 0.8462rem; font-weight: 700; border-radius: 4px; padding: 0 5px; flex-shrink: 0;
   background: var(--panel2); color: var(--muted); border: 1px solid var(--border);
 }
 .tab-broadcast { color: var(--violet); flex-shrink: 0; }

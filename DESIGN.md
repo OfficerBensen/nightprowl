@@ -11,6 +11,7 @@ colors:
   midnight-field: "#0d111a"
   midnight-border: "#242a3a"
   midnight-border-hover: "#3a4256"
+  midnight-field-border: "#636773"
   midnight-hover: "#1d2333"
   midnight-selected: "#252c3f"
   midnight-text: "#d7dae0"
@@ -58,7 +59,7 @@ typography:
     fontWeight: 400
   tag:
     fontFamily: "Segoe UI, system-ui, -apple-system, Roboto, sans-serif"
-    fontSize: "0.7308rem"
+    fontSize: "0.8462rem"
     fontWeight: 700
     letterSpacing: "0.4px"
   group-heading:
@@ -174,14 +175,15 @@ A cool, low-chroma navy stack with a single warm amber light and a small semanti
 - **Midnight Panel** (#121621): sidebar, app bar, tab bar, session bar, dialogs, file panel.
 - **Raised Panel** (#171c29): plain buttons, status line, info panel, sticky table headers.
 - **Field** (#0d111a): inputs and segmented-control troughs, a step darker than the panel.
-- **Border** (#242a3a) and **Border Hover** (#3a4256): every divider and control outline.
+- **Border** (#242a3a) and **Border Hover** (#3a4256): every divider and button outline.
+- **Field Border** (#636773 in Midnight): text fields and selects only. `--field-border` is computed per palette, the border moved until it reaches 3:1 on every surface, so a field's edge is always visible.
 - **Hover** (#1d2333) and **Selected** (#252c3f): row and control states.
 - **Starlight Text** (#d7dae0) and **Dusk Muted** (#8a91a3): body text and secondary text (labels, hints, subtitles, inactive tabs).
 - **Remote Black** (#080a10): behind a remote desktop's canvas.
 - Other palettes fill the same roles: Graphite and Black (dark), Paper and Mist (light).
 
 ### Status
-- **Connected Green** (#4fd18b on #1d3328): connected dot (with a soft glow), FIPS badge, SFTP tag, finished transfers.
+- **Connected Green** (#4fd18b on #1d3328; #15703d on #e2f4ea in light palettes): connected dot (with a soft glow), FIPS badge, SFTP tag, finished transfers.
 - **Warning Orange** (#ffb347 on #2a1f14, border #5c3f22): warnings, legacy and "Not encrypted" badges, VNC tag, the reconnect countdown, connecting dots.
 - **Danger Red** (#ff6b6b, fill #3a1a1d, text #ffb3b3): errors, danger buttons and the border and title of a danger dialog.
 - **Signal Blue** (#7fb4ff on #1e2a3d): SSH tag, symlinks.
@@ -206,7 +208,7 @@ All sizes are rem against the user's window text size (`--ui-font-size`, 13px by
 - **Body** (400, 1rem, 1.5 line-height in dialogs): everything else, inputs included.
 - **Label** (400, 0.9231rem, muted): field labels, legends, hints, file-panel actions.
 - **Group heading** (400, 0.8462rem, uppercase, 0.6px tracking, muted): folder names in the connection tree.
-- **Tag** (700, 0.7308rem, 0.3 to 0.4px tracking, badges uppercase): protocol tags and security badges.
+- **Tag** (700, 0.8462rem, 0.3 to 0.4px tracking, badges uppercase): protocol tags and security badges.
 
 Numbers that change in place (countdowns, zoom level, file sizes, steppers) use tabular figures.
 
@@ -240,7 +242,7 @@ Small, quiet curves. Tags and kbd hints 4px, controls and rows 6px, grouped fiel
 Plain and compact. A raised-panel fill with a 1px border, 6px radius and 5px 10px padding; hover lightens the fill and the border. **Primary** fills with the accent, On Accent text at 600. **Danger** uses the danger fill, danger border and pale red text. **Link** buttons are bare muted text that turns accent on hover. **Icon** buttons are bare muted glyphs that brighten to text colour. Disabled is 45% opacity. Focus is a 2px accent-text outline, 1px offset, on every control.
 
 ### Inputs
-Field-coloured, 1px border, 6px radius, 6px 8px padding, full width. Focus swaps the border to accent text rather than adding a ring. Labels sit above in Label style; hints below in muted Label.
+Field-coloured, 1px Field Border, 6px radius, 6px 8px padding, full width. Focus swaps the border to accent text rather than adding a ring. Labels sit above in Label style; hints below in muted Label. Placeholders use the muted colour, never the browser grey.
 
 ### Navigation: tabs and bars
 The tab bar is a strip of bordered cells (36px tall, at most 220px wide) with a status dot, the label and a close glyph. The active tab takes the window background and the 2px accent top edge, so it joins the page beneath it. The app bar is a row of link buttons beside the logo mark, with icon buttons at the far end.
@@ -258,7 +260,7 @@ Full-width strips under the session bar with tinted fill and a bottom border in 
 Panel-coloured, 1px border, 12px radius, 18px 20px padding, the Dialog shadow over a dimmed overlay. A danger dialog (key changed) turns its border and title red. Fingerprints and paths are set in mono, fingerprints in accent text.
 
 ### Signature: the status dot
-An 8px circle on every tab: muted when idle, orange while connecting or authenticating, red on error, green with a 6px glow when connected. It is the cat's eye at the scale of a tab.
+An 8px mark on every tab whose shape and colour both carry the state: a grey dot when closed, an orange open ring while connecting, checking the host key or signing in, a red diamond on error, and a green dot with a 6px glow when connected. It is the cat's eye at the scale of a tab. The state is also in words in the tab's accessible name and tooltip.
 
 ## Do's and Don'ts
 

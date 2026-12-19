@@ -289,6 +289,19 @@ function resolve(settings: Appearance): ResolvedAppearance {
 
 let current = resolve(load());
 
+/**
+ * The outline of text fields and selects: the palette's border, moved toward white (dark) or black (light) until it
+ * reaches 3:1 against every surface a field sits on, so the field's edge is visible (WCAG 1.4.11). Each step away
+ * from the surfaces only raises the contrast, so meeting the last one keeps the earlier ones met.
+ */
+function fieldBorder(r: ResolvedAppearance): string {
+  let c = parseHex(r.colors.border) ?? [128, 128, 128];
+  for (const surface of [r.colors.bg, r.colors.panel, r.colors.panel2, r.colors.field]) {
+    c = withContrast(c, parseHex(surface) ?? [0, 0, 0], 3, r.dark);
+  }
+  return toHex(c);
+}
+
 const kebab = (k: string) => k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
 
 function apply(r: ResolvedAppearance) {
@@ -303,6 +316,7 @@ function apply(r: ResolvedAppearance) {
   s.setProperty("--accent-text", r.accentText);
   // Text on an accent-colored background (primary buttons).
   s.setProperty("--on-accent", contrast(accent, [17, 19, 24]) >= contrast(accent, [255, 255, 255]) ? "#111318" : "#ffffff");
+  s.setProperty("--field-border", fieldBorder(r));
   s.setProperty("--ui-font-size", `${r.settings.uiFontSize}px`);
   s.colorScheme = r.dark ? "dark" : "light";
   root.dataset.theme = r.dark ? "dark" : "light";

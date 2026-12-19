@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { useModalFocus } from "../lib/modalFocus";
 import {
   ACCENTS,
   DARK_PALETTES,
@@ -25,6 +26,7 @@ const CURSORS: Record<CursorStyle, string> = { block: "Block", bar: "Bar", under
 
 /** Light/dark mode, palettes, accent color and text sizes. Changes apply at once and are saved. */
 export function AppearanceDialog({ onClose }: { onClose: () => void }) {
+  const trap = useModalFocus();
   const { settings, dark } = useAppearance();
   const customId = useId();
   const presetAccent = ACCENTS.some((a) => a.color === settings.accent);
@@ -33,7 +35,7 @@ export function AppearanceDialog({ onClose }: { onClose: () => void }) {
     <div
       className="overlay overlay-window"
       role="dialog"
-      aria-modal="true"
+      aria-modal="true" ref={trap}
       aria-labelledby="appearance-title"
       onKeyDown={(e) => {
         if (e.key === "Escape") onClose();

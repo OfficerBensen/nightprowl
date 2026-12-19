@@ -19,7 +19,7 @@ Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript fron
 - Import and export as JSON (secrets are never exported)
 
 **Sessions**
-- Many concurrent sessions, each in its own tab; close, reorder (drag, or **Ctrl+Shift+PageUp/PageDown** on a focused tab) and reconnect tabs
+- Many concurrent sessions, each in its own tab; close, reorder (drag, or **Ctrl+Shift+PageUp/PageDown** on a focused tab) and reconnect tabs; in the tab bar, the arrow keys, **Home** and **End** move between tabs and **Delete** closes the focused one
 - After a session ends, press **R** to reconnect or **Enter** to close the tab
 - A tab that loses its connection reconnects on its own after a short countdown (**Esc** stops it)
 

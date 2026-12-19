@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useModalFocus } from "../lib/modalFocus";
 import { errorMessage, type Snippet } from "../lib/ipc";
 import { deleteSnippet, filterSnippets, saveSnippet, useSnippets } from "../lib/snippets";
 import { ConfirmButton } from "./ConfirmButton";
@@ -13,6 +14,7 @@ const EMPTY: Draft = { id: null, name: "", command: "" };
 
 /** Add, edit and delete saved command snippets. Terminals offer them from their Snippets menu. */
 export function SnippetsDialog({ onClose }: { onClose: () => void }) {
+  const trap = useModalFocus();
   const { list, error: loadError } = useSnippets();
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState<Draft>(EMPTY);
@@ -61,7 +63,7 @@ export function SnippetsDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="overlay overlay-window" role="dialog" aria-modal="true" aria-labelledby="snippets-title">
+    <div className="overlay overlay-window" role="dialog" aria-modal="true" ref={trap} aria-labelledby="snippets-title">
       <div className="dialog snippets">
         <h3 id="snippets-title">Snippets</h3>
         <p className="hint">

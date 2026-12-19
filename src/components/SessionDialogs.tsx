@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { useModalFocus } from "../lib/modalFocus";
 import type { HostKeyRequest, SecretRequest } from "../lib/ipc";
 
 export type SecretKind = "password" | "passphrase" | "pin";
@@ -25,9 +26,10 @@ export function HostKeyDialog({
     ? `jump host "${request.jumpHost}" (${request.host}:${request.port})`
     : `${request.host}:${request.port}`;
   // A changed key needs an explicit acknowledgement before it can replace the trusted one.
+  const trap = useModalFocus();
   const [verified, setVerified] = useState(false);
   return (
-    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="hostkey-title">
+    <div className="overlay" role="dialog" aria-modal="true" ref={trap} aria-labelledby="hostkey-title">
       <div className={`dialog ${changed ? "dialog-danger" : ""}`}>
         <h3 id="hostkey-title">
           {changed
@@ -106,6 +108,7 @@ export function SecretDialog(props: {
   onSubmit: (secret: string) => void;
   onCancel: () => void;
 }) {
+  const trap = useModalFocus();
   // Lives only while the dialog is open; cleared before it is sent.
   const [value, setValue] = useState("");
   const label = SECRET_LABELS[props.kind];
@@ -118,7 +121,7 @@ export function SecretDialog(props: {
   }
 
   return (
-    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="secret-title">
+    <div className="overlay" role="dialog" aria-modal="true" ref={trap} aria-labelledby="secret-title">
       <form className="dialog" onSubmit={submit} autoComplete="off">
         <h3 id="secret-title">{props.title ?? label}</h3>
         {props.message && <p className="muted">{props.message}</p>}
