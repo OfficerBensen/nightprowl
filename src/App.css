@@ -40,6 +40,7 @@
   --overlay: rgb(4 6 10 / .72);
   --shadow: rgb(0 0 0 / .6);
   --desktop: #080a10;
+  --sans: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
   --mono: "Cascadia Mono", Consolas, Menlo, monospace;
   /* Type roles, in rem of the window text size (13px by default): each step is one the eye can tell apart.
      tag: protocol tags, badges, kbd hints, counts, uppercase states
@@ -58,7 +59,7 @@
   --text-display: 2.3077rem;
   /* Window text size (Appearance). Every other size is in rem, relative to this. */
   --ui-font-size: 1rem;
-  font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  font-family: var(--sans);
   font-size: var(--ui-font-size);
   background: var(--bg);
   color: var(--text);
@@ -113,6 +114,13 @@ textarea { resize: vertical; }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 5px; }
+::-webkit-scrollbar-thumb:hover { background: var(--border-hover); }
+/* Selected text and the text cursor take the accent, not the browser's blue. */
+::selection { background: color-mix(in srgb, var(--accent) 32%, transparent); color: var(--text); }
+input, textarea { caret-color: var(--accent-text); }
+/* Drawn line icons (components/icons.tsx): sized in em, centred when they are a button's only content. */
+.icon { display: block; flex-shrink: 0; }
+button > .icon:only-child { margin-inline: auto; }
 ::-webkit-scrollbar-track { background: transparent; }
 
 /* Sidebar */
@@ -123,7 +131,7 @@ textarea { resize: vertical; }
 .side-actions { display: flex; gap: 6px; align-items: center; padding: 12px 12px 10px; }
 .side-actions .search { flex: 1; min-width: 0; }
 .side-actions .new-folder { padding: 4px; display: grid; place-items: center; }
-.side-actions .add { width: 34px; height: 32px; padding: 0; font-size: 1.3846rem; line-height: 1; flex-shrink: 0; }
+.side-actions .add { width: 34px; height: 32px; padding: 0; flex-shrink: 0; }
 .tree-scroll { flex: 1; overflow: auto; min-height: 0; padding: 0 6px 10px; }
 .tree { list-style: none; margin: 0; padding: 0; }
 .side-empty { color: var(--muted); text-align: center; padding: 30px 10px; line-height: 1.8; margin: 0; }
@@ -136,7 +144,7 @@ textarea { resize: vertical; }
 }
 .group-toggle:hover:not(:disabled) { background: none; color: var(--text); }
 .group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.caret { width: 10px; flex-shrink: 0; font-size: 0.7692rem; }
+.caret { display: inline-grid; place-items: center; width: 10px; flex-shrink: 0; }
 .count { margin-left: auto; font-size: var(--text-tag); }
 .group-edit { opacity: 0; font-size: var(--text-small); }
 .group-head:hover .group-edit, .group-edit:focus-visible { opacity: 1; }
@@ -361,7 +369,7 @@ body.resizing-column, body.resizing-column * { cursor: row-resize !important; us
 .session-focused > .session-bar { box-shadow: inset 0 2px 0 var(--accent); }
 .session-bar .icon-btn { display: inline-grid; place-items: center; padding: 3px 6px; }
 .split-group { display: inline-flex; gap: 2px; }
-.session-bar .pane-close { font-size: 1.1rem; line-height: 1; padding: 1px 8px; }
+.session-bar .pane-close { padding: 1px 8px; }
 .session-broadcast {
   display: flex; align-items: center; gap: 10px; padding: 5px 10px; font-size: var(--text-body);
   color: var(--violet); background: var(--violet-bg); border-bottom: 1px solid var(--violet);
@@ -438,7 +446,8 @@ body.resizing-column, body.resizing-column * { cursor: row-resize !important; us
 .session-info dd { margin: 0; font-family: var(--mono); }
 .session-info .session-info-heading { grid-column: 1 / -1; color: var(--text); font-weight: 600; margin-top: 4px; }
 .session-info .session-info-heading:first-child { margin-top: 0; }
-.warn-text { color: var(--warn); font-family: system-ui, sans-serif; }
+/* Prose inside the monospace info panel: back to the UI face so a warning does not read as an algorithm name. */
+.warn-text { color: var(--warn); font-family: var(--sans); }
 .terminal-wrap { position: relative; flex: 1; min-height: 0; background: var(--bg); }
 .terminal-host { position: absolute; inset: 6px 4px 4px 10px; }
 .xterm .xterm-viewport { background-color: transparent !important; }
@@ -572,7 +581,7 @@ body.resizing-column, body.resizing-column * { cursor: row-resize !important; us
 .forward-row.off > input:not([type="checkbox"]), .forward-row.off > select, .forward-row.off .forward-socks { opacity: .55; }
 .forward-head { color: var(--muted); font-size: var(--text-small); }
 .forward-socks { grid-column: span 2; color: var(--muted); font-size: var(--text-small); }
-.forward-remove { padding: 2px 0; line-height: 1; font-size: 1.1538rem; }
+.forward-remove { padding: 4px 0; }
 .forward-foot { display: flex; align-items: baseline; gap: 12px; }
 .forward-foot > button { flex: none; }
 
@@ -605,7 +614,7 @@ button.swatch:hover:not(:disabled) { background-color: inherit; }
 .swatch-custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; padding: 0; border: none; }
 .swatch-custom:focus-within { outline: 2px solid var(--accent-text); outline-offset: 1px; }
 .stepper { display: flex; align-items: center; gap: 6px; color: var(--text); }
-.stepper > button:not(.link) { width: 30px; padding: 4px 0; font-size: 1.0769rem; line-height: 1; }
+.stepper > button:not(.link) { width: 30px; padding: 5px 0; }
 .stepper output { min-width: 48px; text-align: center; font-variant-numeric: tabular-nums; font-size: var(--text-body); }
 
 /* A popped-out desktop (DesktopWindow) fills its own window. */
@@ -623,7 +632,7 @@ button.swatch:hover:not(:disabled) { background-color: inherit; }
   content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 4px;
 }
 .desktop-window-fullscreen .session-bar:hover,
-.desktop-window-fullscreen .session-bar:focus-within { transform: none; box-shadow: 0 2px 8px rgb(0 0 0 / 0.35); }
+.desktop-window-fullscreen .session-bar:focus-within { transform: none; box-shadow: 0 2px 8px var(--shadow); }
 .desktop-window-fullscreen .session-info { position: absolute; top: 40px; left: 0; right: 0; z-index: 19; }
 @media (prefers-reduced-motion: reduce) {
   .desktop-window-fullscreen .session-bar { transition: none; }

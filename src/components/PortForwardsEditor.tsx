@@ -1,4 +1,5 @@
 import { isLoopback, type ForwardKind, type PortForward } from "../lib/ipc";
+import { CloseIcon } from "./icons";
 
 /** Same limit as `MAX_PORT_FORWARDS` in src-tauri/src/db/models.rs. */
 const MAX_FORWARDS = 32;
@@ -130,7 +131,7 @@ export function PortForwardsEditor({ forwards, onChange }: Props) {
                     onChange={(e) => update(i, { enabled: e.target.checked })}
                   />
                   <button type="button" className="forward-remove" aria-label={`Remove forward ${n}`} onClick={() => remove(i)}>
-                    ×
+                    <CloseIcon />
                   </button>
                 </div>
                 {warn && (

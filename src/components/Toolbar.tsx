@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import eyes from "../assets/eyes.png";
+import { ChevronIcon } from "./icons";
 
 interface Props {
   onImport: () => void;
@@ -46,14 +47,6 @@ function InfoIcon() {
       <circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
       <path d="M8 7.2v4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
       <circle cx="8" cy="4.9" r=".9" fill="currentColor" />
-    </svg>
-  );
-}
-
-function ChevronIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
-      <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -148,7 +141,7 @@ function MoreMenu({ tools }: { tools: Tool[] }) {
         }}
       >
         More
-        <ChevronIcon />
+        <ChevronIcon size={0.8} />
       </button>
       {open && (
         <ul className="toolbar-menu" id={menuId} role="menu" aria-label="More tools" onKeyDown={onMenuKey}>
@@ -254,7 +247,7 @@ export function Toolbar(props: Props) {
           ))}
           <button type="button" className="link quick-btn" tabIndex={-1}>
             More
-            <ChevronIcon />
+            <ChevronIcon size={0.8} />
           </button>
         </div>
       </nav>

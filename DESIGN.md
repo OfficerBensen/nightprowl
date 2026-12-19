@@ -285,7 +285,7 @@ Light palettes darken the status set so small bold text still reaches 4.5:1: gre
 **UI Font:** the operating system's own (Segoe UI, system-ui, -apple-system, Roboto, sans-serif), so the app feels at home on each OS.
 **Mono Font:** Cascadia Mono, Consolas, Menlo, monospace, for terminals, paths, fingerprints, algorithm names, snippets and key hints.
 
-All sizes are rem against the user's window text size (`--ui-font-size`, 13px by default, 10 to 22px); the terminal has its own size (14px default). Body text sits below the usual 16px web floor on purpose: this is a dense all-day tool and the user sets the size. Every font size in the CSS is one of the role variables below (`--text-tag` to `--text-display`); only Unicode glyph icons (+, ×, carets) keep their own optical sizes. Never set a pixel font size or a new rem step.
+All sizes are rem against the user's window text size (`--ui-font-size`, 13px by default, 10 to 22px); the terminal has its own size (14px default). Body text sits below the usual 16px web floor on purpose: this is a dense all-day tool and the user sets the size. Every font size in the CSS is one of the role variables below (`--text-tag` to `--text-display`). Never set a pixel font size or a new rem step.
 
 ### Scale
 Seven steps, each one the eye can tell from its neighbours. Pixel sizes follow the window text size:
@@ -300,7 +300,7 @@ Seven steps, each one the eye can tell from its neighbours. Pixel sizes follow t
 | `--text-headline` | 1.3077 | 13.1 | 17 | 28.8 |
 | `--text-display` | 2.3077 | 23.1 | 30 | 50.8 |
 
-Glyph icons sized by eye, the only literal font sizes: the sidebar's + (1.3846rem), folder carets (0.7692rem), the pane close × (1.1rem), the port-forward remove × (1.1538rem) and stepper − and + (1.0769rem).
+Every font size is one of these seven; there are no literal font sizes. Icons are drawn, not typed (see Icons below), so they never need a size of their own.
 
 ### Hierarchy
 - **Display** (`--text-display`, 700, 2.3077rem, 0.5px tracking): the app name on the start page only.
@@ -329,7 +329,7 @@ Flat, with tonal layers. Depth comes from the panel stack (background, panel, ra
 ### Shadow Vocabulary
 - **Dialog** (`0 20px 60px var(--shadow)`): modal dialogs over a dimmed overlay (`--overlay`).
 - **Menu** (`0 14px 40px var(--shadow)`): floating menus such as the snippet picker.
-- **Pop-out bar** (`0 2px 8px rgb(0 0 0 / .35)`): the full-screen desktop toolbar while it is slid in.
+- **Pop-out bar** (`0 2px 8px var(--shadow)`): the full-screen desktop toolbar while it is slid in.
 - **Accent edge** (`inset 0 2px 0 var(--accent)`): the active tab and the focused pane's bar; an inset line, not a lift.
 - **Connected glow** (`0 0 6px var(--ok)`): the connected status dot, the eyes' glow in miniature.
 
@@ -358,6 +358,11 @@ Small, quiet curves. Radius grows with the size of the thing and how far it floa
 Joined controls (the zoom group) square off their inner corners. Tabs have no radius at all, separated by 1px borders. Don't add a radius outside this list; a nested shape takes its parent's radius minus the padding between them. Borders are always 1px; 2px is reserved for focus rings, the accent edge and the broadcast frame.
 
 ## Components
+
+### Icons
+Line icons drawn on a 16-unit grid with a 1.4 stroke and round ends (`components/icons.tsx`: close, plus, minus, play, arrow up, home, refresh, chevrons), matching the app bar's and sidebar's own icons. They are sized in em, so they follow the window text size, and always decorative: the button they sit in carries the name. Never use a Unicode glyph or emoji as an icon.
+
+Text selection takes the accent at 32% over the surface, and text fields use the accent as their caret, so neither falls back to the browser's blue.
 
 ### Buttons
 Plain and compact. A raised-panel fill with a 1px border, 6px radius and 5px 10px padding; hover lightens the fill and the border. **Primary** fills with the accent, On Accent text at 600. **Danger** uses the danger fill, danger border and pale red text. **Link** buttons are bare muted text that turns accent on hover. **Icon** buttons are bare muted glyphs that brighten to text colour. Disabled is 45% opacity. Focus is a 2px accent-text outline, 1px offset, on every control.

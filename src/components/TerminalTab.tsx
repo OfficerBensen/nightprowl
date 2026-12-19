@@ -25,6 +25,7 @@ import { ReconnectBar } from "./ReconnectBar";
 import { HostKeyDialog, JumpSecretDialog, SecretDialog, type SecretKind } from "./SessionDialogs";
 import { SnippetPicker } from "./SnippetPicker";
 import { SnippetsDialog } from "./SnippetsDialog";
+import { CloseIcon } from "./icons";
 
 interface Props {
   /** This terminal's id in the app (its pane), shared with the broadcast group. */
@@ -472,7 +473,7 @@ export function TerminalTab({ tabId, connection, active, focused, inSplit, onSta
         )}
         {inSplit && (
           <button type="button" className="icon-btn pane-close" onClick={onClose} aria-label={`Close this pane (${connection.name})`} title="Close this pane">
-            ×
+            <CloseIcon size={1} />
           </button>
         )}
       </div>

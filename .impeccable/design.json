@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-19T02:32:54.746Z",
+  "generatedAt": "2026-12-19T02:36:38.742Z",
   "title": "Design System: Nightprowl",
   "extensions": {
     "colorMeta": {
@@ -540,7 +540,7 @@
       },
       {
         "name": "popout-bar",
-        "value": "0 2px 8px rgb(0 0 0 / .35)",
+        "value": "0 2px 8px var(--shadow)",
         "purpose": "Full-screen desktop toolbar while slid in."
       },
       {

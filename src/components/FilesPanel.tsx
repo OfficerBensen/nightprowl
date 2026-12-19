@@ -10,6 +10,7 @@ import {
   type RemoteEntry,
 } from "../lib/ipc";
 import { ENDED, publishTransfers, type TransferItem } from "../lib/transfers";
+import { ArrowUpIcon, HomeIcon, RefreshIcon } from "./icons";
 
 interface Props {
   /** The connected session, or null while it is not connected. */
@@ -256,14 +257,14 @@ export function FilesPanel({ sessionId, label }: Props) {
     <aside className="files" aria-label="Remote files">
       <form className="files-path" onSubmit={goTo}>
         <button type="button" title="Up" aria-label="Up one folder" disabled={!ready || cwd === "/"} onClick={() => sessionId && cwd && void load(sessionId, parentOf(cwd))}>
-          ↑
+          <ArrowUpIcon />
         </button>
         <button type="button" title="Home folder" aria-label="Home folder" disabled={!ready || !home} onClick={() => sessionId && home && void load(sessionId, home)}>
-          ⌂
+          <HomeIcon />
         </button>
         <input aria-label="Remote path" value={pathInput} onChange={(e) => setPathInput(e.target.value)} disabled={!connected} spellCheck={false} />
         <button type="button" title="Refresh" aria-label="Refresh" disabled={!ready} onClick={refresh}>
-          ⟳
+          <RefreshIcon />
         </button>
       </form>
 

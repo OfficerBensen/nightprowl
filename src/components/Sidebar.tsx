@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { matches, target } from "../lib/connectionSearch";
 import type { Connection, Folder } from "../lib/ipc";
+import { ChevronIcon, PlayIcon, PlusIcon } from "./icons";
 
 export type Selection = { kind: "connection"; id: string } | { kind: "folder"; id: string } | null;
 
@@ -9,7 +10,7 @@ interface Props {
   connections: Connection[];
   selection: Selection;
   onSelect: (s: Selection) => void;
-  /** Opens a session (double-click, Enter or the ▶ button). */
+  /** Opens a session (double-click, Enter or the Connect button). */
   onConnect: (c: Connection) => void;
   onNewConnection: () => void;
   onNewFolder: () => void;
@@ -108,7 +109,7 @@ export function Sidebar(props: Props) {
             {profileBadge(c)}
           </button>
           <button type="button" className="icon-btn conn-go" aria-label={`Connect to ${c.name}`} title="Connect" onClick={() => onConnect(c)}>
-            ▶
+            <PlayIcon size={0.9} />
           </button>
         </div>
       </li>
@@ -122,7 +123,7 @@ export function Sidebar(props: Props) {
       <div className={`group-head ${selected ? "selected" : ""}`} style={{ paddingLeft: 8 + depth * 12 }}>
         <button type="button" className="group-toggle" aria-expanded={open} onClick={() => toggle(key)}>
           <span className="caret" aria-hidden="true">
-            {open ? "▾" : "▸"}
+            <ChevronIcon direction={open ? "down" : "right"} size={0.85} />
           </span>
           <span className="group-name">{name}</span>
           <span className="count">{count}</span>
@@ -172,7 +173,7 @@ export function Sidebar(props: Props) {
           <FolderIcon />
         </button>
         <button type="button" className="primary add" aria-label="New connection" title="New connection" onClick={props.onNewConnection}>
-          +
+          <PlusIcon size={1.25} />
         </button>
       </div>
       <nav className="tree-scroll" aria-label="Saved connections">

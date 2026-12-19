@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { formatSize, plural } from "../lib/format";
 import { ENDED, useTransferGroups, type TransferItem } from "../lib/transfers";
+import { ChevronIcon } from "./icons";
 
 /** The bar along the bottom of the window: every session's SFTP transfers in one list. */
 export function TransfersDrawer() {
@@ -24,7 +25,7 @@ export function TransfersDrawer() {
         <button type="button" className="drawer-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
           <span>Transfers {summary}</span>
           <span className="spacer" />
-          <span aria-hidden="true">{open ? "▾" : "▴"}</span>
+          <ChevronIcon direction={open ? "down" : "up"} size={0.9} />
         </button>
         {open && total > running && (
           <button type="button" className="link" onClick={() => groups.forEach((g) => g.clearFinished())}>

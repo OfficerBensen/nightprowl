@@ -15,6 +15,7 @@ import {
   type LightPalette,
   type Mode,
 } from "../lib/appearance";
+import { MinusIcon, PlusIcon } from "./icons";
 
 const MODES: { value: Mode; label: string }[] = [
   { value: "system", label: "Match system" },
@@ -183,11 +184,11 @@ function SizeStepper(props: {
       <span>{label}</span>
       <div className="stepper" role="group" aria-label={label}>
         <button type="button" aria-label={`Smaller ${label.toLowerCase()}`} disabled={value <= range.min} onClick={() => onStep(-1)}>
-          −
+          <MinusIcon size={1} />
         </button>
         <output aria-live="polite">{value} px</output>
         <button type="button" aria-label={`Larger ${label.toLowerCase()}`} disabled={value >= range.max} onClick={() => onStep(1)}>
-          +
+          <PlusIcon size={1} />
         </button>
         <button type="button" className="link" disabled={value === range.default} onClick={() => onStep(0)}>
           Reset

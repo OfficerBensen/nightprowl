@@ -31,6 +31,7 @@ import {
   type Layout,
   type SplitDirection,
 } from "./lib/layout";
+import { CloseIcon } from "./components/icons";
 
 type Pane =
   | { kind: "empty" }
@@ -596,7 +597,7 @@ export default function App() {
                   title="Close (Delete)"
                   onClick={() => closePage(page.id)}
                 >
-                  ×
+                  <CloseIcon size={1} />
                 </button>
               </div>
             );
@@ -606,7 +607,7 @@ export default function App() {
           <div className={`status ${status.error ? "error" : ""}`} role="status">
             <span>{status.text}</span>
             <button type="button" className="link" onClick={() => setStatus(null)} aria-label="Dismiss">
-              ×
+              <CloseIcon size={1} />
             </button>
           </div>
         )}

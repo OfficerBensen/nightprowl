@@ -21,6 +21,7 @@ import { SCANCODES, SC_ALT, SC_CONTROL, SC_DELETE } from "../lib/scancodes";
 import { useAutoReconnect } from "../lib/reconnect";
 import { ReconnectBar } from "./ReconnectBar";
 import { HostKeyDialog, JumpSecretDialog, SecretDialog } from "./SessionDialogs";
+import { MinusIcon, PlusIcon } from "./icons";
 
 export type DesktopProtocol = "rdp" | "vnc";
 
@@ -671,7 +672,7 @@ export function DesktopTab({
             title="Zoom out"
             aria-label="Zoom out"
           >
-            −
+            <MinusIcon size={1} />
           </button>
           <button
             type="button"
@@ -693,7 +694,7 @@ export function DesktopTab({
             title="Zoom in"
             aria-label="Zoom in"
           >
-            +
+            <PlusIcon size={1} />
           </button>
         </span>
         <button type="button" onClick={sendCtrlAltDel} disabled={!connected} title="Send Ctrl+Alt+Del to the remote desktop">
