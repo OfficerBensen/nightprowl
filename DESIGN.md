@@ -29,11 +29,62 @@ colors:
   status-info-bg: "#1e2a3d"
   broadcast-violet: "#c3a3ff"
   broadcast-violet-bg: "#2c2140"
+  graphite-bg: "#161618"
+  graphite-panel: "#1e1e21"
+  graphite-panel-raised: "#242428"
+  graphite-field: "#18181b"
+  graphite-border: "#333338"
+  graphite-border-hover: "#4a4a52"
+  graphite-field-border: "#6e6e71"
+  graphite-hover: "#2b2b30"
+  graphite-text: "#e2e2e5"
+  graphite-muted: "#9a9aa3"
+  black-bg: "#000000"
+  black-panel: "#0a0a0c"
+  black-panel-raised: "#111114"
+  black-field: "#050506"
+  black-border: "#1f1f24"
+  black-border-hover: "#34343c"
+  black-field-border: "#626266"
+  black-hover: "#18181c"
+  black-text: "#dcdce0"
+  black-muted: "#85858f"
   paper-bg: "#ffffff"
   paper-panel: "#f5f6f8"
+  paper-panel-raised: "#eceef2"
+  paper-field: "#ffffff"
   paper-border: "#d9dce3"
+  paper-border-hover: "#b9bec9"
+  paper-field-border: "#86888c"
+  paper-hover: "#e4e7ec"
   paper-text: "#1d2129"
   paper-muted: "#5f6674"
+  mist-bg: "#f3f5f9"
+  mist-panel: "#e8ecf2"
+  mist-panel-raised: "#dfe4ec"
+  mist-field: "#ffffff"
+  mist-border: "#cbd2de"
+  mist-border-hover: "#a9b3c4"
+  mist-field-border: "#7d8289"
+  mist-hover: "#d6dde8"
+  mist-text: "#1b2230"
+  mist-muted: "#566072"
+  light-status-ok: "#15703d"
+  light-status-ok-bg: "#e2f4ea"
+  light-status-warn: "#9a5600"
+  light-status-warn-bg: "#fff4e5"
+  light-status-danger: "#c62828"
+  light-status-danger-bg: "#fde8e8"
+  light-status-info: "#1f5fbf"
+  light-status-info-bg: "#e3edfc"
+  light-broadcast-violet: "#6b3fc4"
+  light-broadcast-violet-bg: "#eee6fb"
+  accent-orange: "#ff8a3d"
+  accent-rose: "#f2617a"
+  accent-violet: "#9b7bff"
+  accent-blue: "#4c8dff"
+  accent-teal: "#2bb5a0"
+  accent-green: "#3fb950"
 typography:
   display:
     fontFamily: "Segoe UI, system-ui, -apple-system, Roboto, sans-serif"
@@ -77,8 +128,14 @@ typography:
     fontSize: "0.9231rem"
     fontWeight: 400
 rounded:
+  tab: "0"
+  hairline: "1px"
+  swatch: "2px"
+  track: "3px"
   tag: "4px"
+  segment: "5px"
   control: "6px"
+  segmented: "7px"
   group: "8px"
   menu: "10px"
   dialog: "12px"
@@ -185,7 +242,29 @@ A cool, low-chroma navy stack with a single warm amber light and a small semanti
 - **Hover** (#1d2333) and **Selected** (#252c3f): row and control states.
 - **Starlight Text** (#d7dae0) and **Dusk Muted** (#8a91a3): body text and secondary text (labels, hints, subtitles, inactive tabs).
 - **Remote Black** (#080a10): behind a remote desktop's canvas.
-- Other palettes fill the same roles: Graphite and Black (dark), Paper and Mist (light).
+- Remote Black (#080a10) is Midnight's; Graphite uses #0e0e10, Black #000000 and the light palettes #2a2d34.
+
+### Palettes
+The user picks one dark and one light palette; the system setting (or a forced mode) chooses between them. Every palette fills the same roles, so components never name a palette.
+
+| Role | Midnight (dark, default) | Graphite (dark) | Black (dark) | Paper (light, default) | Mist (light) |
+|---|---|---|---|---|---|
+| Background | #0b0e15 | #161618 | #000000 | #ffffff | #f3f5f9 |
+| Panel | #121621 | #1e1e21 | #0a0a0c | #f5f6f8 | #e8ecf2 |
+| Raised panel | #171c29 | #242428 | #111114 | #eceef2 | #dfe4ec |
+| Field | #0d111a | #18181b | #050506 | #ffffff | #ffffff |
+| Border | #242a3a | #333338 | #1f1f24 | #d9dce3 | #cbd2de |
+| Border hover | #3a4256 | #4a4a52 | #34343c | #b9bec9 | #a9b3c4 |
+| Field border (computed) | #636773 | #6e6e71 | #626266 | #86888c | #7d8289 |
+| Hover | #1d2333 | #2b2b30 | #18181c | #e4e7ec | #d6dde8 |
+| Selected | #252c3f | #34343b | #222228 | #dde3ee | #cdd7e6 |
+| Text | #d7dae0 | #e2e2e5 | #dcdce0 | #1d2129 | #1b2230 |
+| Muted | #8a91a3 | #9a9aa3 | #85858f | #5f6674 | #566072 |
+
+Graphite is a warm-neutral grey for people who find the navy too blue; Black is for OLED screens and dark rooms; Mist is a softer, tinted light mode for long daylight shifts. A new palette must define every role above, and its muted text must reach 4.5:1 on its panel.
+
+### Accent Choices
+Amber (#ffc430, default, the logo's eyes), Orange (#ff8a3d), Rose (#f2617a), Violet (#9b7bff), Blue (#4c8dff), Teal (#2bb5a0), Green (#3fb950). Whichever the user picks, accent text and On Accent are recomputed for contrast, so every accent is safe in both modes. Green and Violet sit near the Connected and Broadcast colours; they still work because status always comes with words or shapes.
 
 ### Status
 - **Connected Green** (#4fd18b on #1d3328; #15703d on #e2f4ea in light palettes): connected dot (with a soft glow), FIPS badge, SFTP tag, finished transfers.
@@ -193,6 +272,8 @@ A cool, low-chroma navy stack with a single warm amber light and a small semanti
 - **Danger Red** (#ff6b6b, fill #3a1a1d, text #ffb3b3): errors, danger buttons and the border and title of a danger dialog.
 - **Signal Blue** (#7fb4ff on #1e2a3d): SSH tag, symlinks.
 - **Broadcast Violet** (#c3a3ff on #2c2140): RDP tag, and the broadcast banner, tab icon and 2px terminal frame.
+
+Light palettes darken the status set so small bold text still reaches 4.5:1: green #15703d on #e2f4ea, orange #9a5600 on #fff4e5, red #c62828 on #fde8e8 (text #a31515), blue #1f5fbf on #e3edfc, violet #6b3fc4 on #eee6fb.
 
 ### Named Rules
 **The One Light Rule.** The accent marks the single place to look or the one active thing. If two accent fills compete in one view, one of them is wrong.
@@ -205,6 +286,21 @@ A cool, low-chroma navy stack with a single warm amber light and a small semanti
 **Mono Font:** Cascadia Mono, Consolas, Menlo, monospace, for terminals, paths, fingerprints, algorithm names, snippets and key hints.
 
 All sizes are rem against the user's window text size (`--ui-font-size`, 13px by default, 10 to 22px); the terminal has its own size (14px default). Body text sits below the usual 16px web floor on purpose: this is a dense all-day tool and the user sets the size. Every font size in the CSS is one of the role variables below (`--text-tag` to `--text-display`); only Unicode glyph icons (+, ×, carets) keep their own optical sizes. Never set a pixel font size or a new rem step.
+
+### Scale
+Seven steps, each one the eye can tell from its neighbours. Pixel sizes follow the window text size:
+
+| Variable | rem | at 10px | at 13px (default) | at 22px |
+|---|---|---|---|---|
+| `--text-tag` | 0.8462 | 8.5 | 11 | 18.6 |
+| `--text-small` | 0.9231 | 9.2 | 12 | 20.3 |
+| `--text-body` | 1 | 10 | 13 | 22 |
+| `--text-lead` | 1.0769 | 10.8 | 14 | 23.7 |
+| `--text-title` | 1.1538 | 11.5 | 15 | 25.4 |
+| `--text-headline` | 1.3077 | 13.1 | 17 | 28.8 |
+| `--text-display` | 2.3077 | 23.1 | 30 | 50.8 |
+
+Glyph icons sized by eye, the only literal font sizes: the sidebar's + (1.3846rem), folder carets (0.7692rem), the pane close × (1.1rem), the port-forward remove × (1.1538rem) and stepper − and + (1.0769rem).
 
 ### Hierarchy
 - **Display** (`--text-display`, 700, 2.3077rem, 0.5px tracking): the app name on the start page only.
@@ -242,7 +338,24 @@ Flat, with tonal layers. Depth comes from the panel stack (background, panel, ra
 
 ## Shapes
 
-Small, quiet curves. Tags and kbd hints 4px, controls and rows 6px, grouped fieldsets 8px, floating menus 10px, dialogs 12px; status dots and accent swatches are circles. Joined controls (the zoom group) square off their inner corners. Tabs have no radius at all, separated by 1px borders. Borders are always 1px; 2px is reserved for focus rings, the accent edge and the broadcast frame.
+Small, quiet curves. Radius grows with the size of the thing and how far it floats:
+
+| Token | Radius | Used for |
+|---|---|---|
+| tab | 0 | tabs, pane bars, inner corners of joined controls |
+| hairline | 1px | the error status diamond |
+| swatch | 2px | file-type squares in the file list |
+| track | 3px | progress bar tracks |
+| tag | 4px | protocol tags, badges, kbd hints |
+| segment | 5px | options inside a segmented control, scrollbar thumbs |
+| control | 6px | buttons, inputs, rows, icon buttons |
+| segmented | 7px | the segmented control around its 5px options (inner radius plus its 2px padding) |
+| group | 8px | grouped fieldsets (password, port forwarding) |
+| menu | 10px | floating menus (the snippet picker, More) |
+| dialog | 12px | modal dialogs, quick connect included |
+| dot | 50% | status dots, accent swatches |
+
+Joined controls (the zoom group) square off their inner corners. Tabs have no radius at all, separated by 1px borders. Don't add a radius outside this list; a nested shape takes its parent's radius minus the padding between them. Borders are always 1px; 2px is reserved for focus rings, the accent edge and the broadcast frame.
 
 ## Components
 

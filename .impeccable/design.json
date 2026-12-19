@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-19T02:28:53.325Z",
+  "generatedAt": "2026-12-19T02:32:54.746Z",
   "title": "Design System: Nightprowl",
   "extensions": {
     "colorMeta": {
@@ -69,6 +69,253 @@
         "role": "neutral",
         "displayName": "Border Hover",
         "canonical": "#3a4256"
+      },
+      "graphite-bg": {
+        "role": "neutral",
+        "displayName": "Graphite Background",
+        "note": "Dark palette option."
+      },
+      "graphite-panel": {
+        "role": "neutral",
+        "displayName": "Graphite Panel",
+        "note": "Dark palette option."
+      },
+      "graphite-panel-raised": {
+        "role": "neutral",
+        "displayName": "Graphite Raised Panel",
+        "note": "Dark palette option."
+      },
+      "graphite-field": {
+        "role": "neutral",
+        "displayName": "Graphite Field",
+        "note": "Dark palette option."
+      },
+      "graphite-border-hover": {
+        "role": "neutral",
+        "displayName": "Graphite Border Hover"
+      },
+      "graphite-border": {
+        "role": "neutral",
+        "displayName": "Graphite Border",
+        "note": "Dark palette option."
+      },
+      "graphite-field-border": {
+        "role": "neutral",
+        "displayName": "Graphite Field Border",
+        "note": "Dark palette option."
+      },
+      "graphite-hover": {
+        "role": "neutral",
+        "displayName": "Graphite Hover",
+        "note": "Dark palette option."
+      },
+      "graphite-text": {
+        "role": "neutral",
+        "displayName": "Graphite Text",
+        "note": "Dark palette option."
+      },
+      "graphite-muted": {
+        "role": "neutral",
+        "displayName": "Graphite Muted",
+        "note": "Dark palette option."
+      },
+      "black-bg": {
+        "role": "neutral",
+        "displayName": "Black Background",
+        "note": "Dark palette option, for OLED screens."
+      },
+      "black-panel": {
+        "role": "neutral",
+        "displayName": "Black Panel",
+        "note": "Dark palette option, for OLED screens."
+      },
+      "black-panel-raised": {
+        "role": "neutral",
+        "displayName": "Black Raised Panel",
+        "note": "Dark palette option, for OLED screens."
+      },
+      "black-field": {
+        "role": "neutral",
+        "displayName": "Black Field",
+        "note": "Dark palette option, for OLED screens."
+      },
+      "black-border-hover": {
+        "role": "neutral",
+        "displayName": "Black Border Hover"
+      },
+      "black-border": {
+        "role": "neutral",
+        "displayName": "Black Border",
+        "note": "Dark palette option, for OLED screens."
+      },
+      "black-field-border": {
+        "role": "neutral",
+        "displayName": "Black Field Border",
+        "note": "Dark palette option, for OLED screens."
+      },
+      "black-hover": {
+        "role": "neutral",
+        "displayName": "Black Hover",
+        "note": "Dark palette option, for OLED screens."
+      },
+      "black-text": {
+        "role": "neutral",
+        "displayName": "Black Text",
+        "note": "Dark palette option, for OLED screens."
+      },
+      "black-muted": {
+        "role": "neutral",
+        "displayName": "Black Muted",
+        "note": "Dark palette option, for OLED screens."
+      },
+      "paper-panel-raised": {
+        "role": "neutral",
+        "displayName": "Paper Raised Panel",
+        "note": "Default light palette."
+      },
+      "paper-field": {
+        "role": "neutral",
+        "displayName": "Paper Field",
+        "note": "Default light palette."
+      },
+      "paper-field-border": {
+        "role": "neutral",
+        "displayName": "Paper Field Border",
+        "note": "Default light palette."
+      },
+      "paper-hover": {
+        "role": "neutral",
+        "displayName": "Paper Hover",
+        "note": "Default light palette."
+      },
+      "mist-bg": {
+        "role": "neutral",
+        "displayName": "Mist Background",
+        "note": "Light palette option."
+      },
+      "mist-panel": {
+        "role": "neutral",
+        "displayName": "Mist Panel",
+        "note": "Light palette option."
+      },
+      "mist-panel-raised": {
+        "role": "neutral",
+        "displayName": "Mist Raised Panel",
+        "note": "Light palette option."
+      },
+      "mist-field": {
+        "role": "neutral",
+        "displayName": "Mist Field",
+        "note": "Light palette option."
+      },
+      "mist-border-hover": {
+        "role": "neutral",
+        "displayName": "Mist Border Hover"
+      },
+      "mist-border": {
+        "role": "neutral",
+        "displayName": "Mist Border",
+        "note": "Light palette option."
+      },
+      "mist-field-border": {
+        "role": "neutral",
+        "displayName": "Mist Field Border",
+        "note": "Light palette option."
+      },
+      "mist-hover": {
+        "role": "neutral",
+        "displayName": "Mist Hover",
+        "note": "Light palette option."
+      },
+      "mist-text": {
+        "role": "neutral",
+        "displayName": "Mist Text",
+        "note": "Light palette option."
+      },
+      "mist-muted": {
+        "role": "neutral",
+        "displayName": "Mist Muted",
+        "note": "Light palette option."
+      },
+      "light-status-ok": {
+        "role": "status",
+        "displayName": "Light ok",
+        "note": "Status colour in light palettes."
+      },
+      "light-status-ok-bg": {
+        "role": "status",
+        "displayName": "Light ok-bg",
+        "note": "Status colour in light palettes."
+      },
+      "light-status-warn": {
+        "role": "status",
+        "displayName": "Light warn",
+        "note": "Status colour in light palettes."
+      },
+      "light-status-warn-bg": {
+        "role": "status",
+        "displayName": "Light warn-bg",
+        "note": "Status colour in light palettes."
+      },
+      "light-status-danger": {
+        "role": "status",
+        "displayName": "Light danger",
+        "note": "Status colour in light palettes."
+      },
+      "light-status-danger-bg": {
+        "role": "status",
+        "displayName": "Light danger-bg",
+        "note": "Status colour in light palettes."
+      },
+      "light-status-info": {
+        "role": "status",
+        "displayName": "Light info",
+        "note": "Status colour in light palettes."
+      },
+      "light-status-info-bg": {
+        "role": "status",
+        "displayName": "Light info-bg",
+        "note": "Status colour in light palettes."
+      },
+      "light-broadcast-violet": {
+        "role": "status",
+        "displayName": "Light Broadcast Violet",
+        "note": "Status colour in light palettes."
+      },
+      "light-broadcast-violet-bg": {
+        "role": "status",
+        "displayName": "Light Broadcast Violet Fill",
+        "note": "Status colour in light palettes."
+      },
+      "accent-orange": {
+        "role": "accent",
+        "displayName": "Orange Accent",
+        "note": "User-selectable accent; accent text and On Accent are recomputed for contrast."
+      },
+      "accent-rose": {
+        "role": "accent",
+        "displayName": "Rose Accent",
+        "note": "User-selectable accent; accent text and On Accent are recomputed for contrast."
+      },
+      "accent-violet": {
+        "role": "accent",
+        "displayName": "Violet Accent",
+        "note": "User-selectable accent; accent text and On Accent are recomputed for contrast."
+      },
+      "accent-blue": {
+        "role": "accent",
+        "displayName": "Blue Accent",
+        "note": "User-selectable accent; accent text and On Accent are recomputed for contrast."
+      },
+      "accent-teal": {
+        "role": "accent",
+        "displayName": "Teal Accent",
+        "note": "User-selectable accent; accent text and On Accent are recomputed for contrast."
+      },
+      "accent-green": {
+        "role": "accent",
+        "displayName": "Green Accent",
+        "note": "User-selectable accent; accent text and On Accent are recomputed for contrast."
       },
       "midnight-field-border": {
         "role": "neutral",
@@ -221,6 +468,10 @@
         "role": "neutral",
         "displayName": "Paper Panel",
         "canonical": "#f5f6f8"
+      },
+      "paper-border-hover": {
+        "role": "neutral",
+        "displayName": "Paper Border Hover"
       },
       "paper-border": {
         "role": "neutral",
