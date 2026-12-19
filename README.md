@@ -71,17 +71,17 @@ Each SSH connection picks a profile:
 
 ## Install
 
-The current version is **0.2.0** ([release notes](https://github.com/OfficerBensen/nightprowl/releases/tag/v0.2.0)). Download an installer:
+The current version is **0.3.0** ([release notes](https://github.com/OfficerBensen/nightprowl/releases/tag/v0.3.0)). Download an installer:
 
 | Platform | File |
 | --- | --- |
-| Windows (x64) | [`Nightprowl_0.2.0_x64-setup.exe`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.2.0/Nightprowl_0.2.0_x64-setup.exe) (per-user, recommended) or [`Nightprowl_0.2.0_x64_en-US.msi`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.2.0/Nightprowl_0.2.0_x64_en-US.msi) |
-| Linux (x64) | [`.deb`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.2.0/Nightprowl_0.2.0_amd64.deb) (Debian, Ubuntu), [`.rpm`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.2.0/Nightprowl-0.2.0-1.x86_64.rpm) (Fedora, RHEL, openSUSE) or [`.AppImage`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.2.0/Nightprowl_0.2.0_amd64.AppImage) (any distro) |
-| macOS (Apple silicon and Intel) | [`Nightprowl_0.2.0_universal.dmg`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.2.0/Nightprowl_0.2.0_universal.dmg) |
+| Windows (x64) | [`Nightprowl_0.3.0_x64-setup.exe`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_x64-setup.exe) (per-user, recommended) or [`Nightprowl_0.3.0_x64_en-US.msi`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_x64_en-US.msi) |
+| Linux (x64) | [`.deb`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_amd64.deb) (Debian, Ubuntu), [`.rpm`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl-0.3.0-1.x86_64.rpm) (Fedora, RHEL, openSUSE) or [`.AppImage`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_amd64.AppImage) (any distro) |
+| macOS (Apple silicon and Intel) | [`Nightprowl_0.3.0_universal.dmg`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_universal.dmg) |
 
 The Windows installers include VcXsrv for SSH X11 forwarding, so no separate X server is needed. Each release also has `SHA256SUMS` files for checking the downloads. Older versions are on the [releases page](https://github.com/OfficerBensen/nightprowl/releases).
 
-The 0.2.0 installers are **unsigned** (later releases are signed once the signing secrets are set up; see [Code signing](#code-signing)):
+The 0.3.0 installers are **unsigned** (later releases are signed once the signing secrets are set up; see [Code signing](#code-signing)):
 - **Windows**: SmartScreen warns the first time; choose "More info" → "Run anyway".
 - **macOS**: Gatekeeper blocks the app the first time; right-click it in Finder and choose Open.
 - **Linux**: smart cards need the `pcscd` service. The deb and rpm install the PC/SC library; with the AppImage, install pcsc-lite yourself.

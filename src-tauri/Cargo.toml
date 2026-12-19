@@ -1,6 +1,6 @@
 [package]
 name = "nightprowl"
-version = "0.2.0"
+version = "0.3.0"
 description = "Cross-platform remote-connection manager (SSH, SFTP, RDP, VNC)"
 license = "MIT OR Apache-2.0"
 edition = "2024"
