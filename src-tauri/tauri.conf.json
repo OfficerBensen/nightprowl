@@ -41,6 +41,12 @@
     "active": true,
     "targets": "all",
     "category": "Utility",
+    "license": "MIT OR Apache-2.0",
+    "resources": {
+      "../LICENSE-MIT": "LICENSE-MIT",
+      "../LICENSE-APACHE": "LICENSE-APACHE",
+      "../THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"
+    },
     "shortDescription": "Remote-connection manager for SSH, SFTP, RDP and VNC",
     "longDescription": "Saves connections and opens SSH, SFTP, RDP and VNC sessions in tabs. Local only: no cloud sync, no telemetry.",
     "windows": {

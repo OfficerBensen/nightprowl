@@ -170,11 +170,14 @@ Checks that CI runs on Linux, Windows and macOS:
 
 ```sh
 npm run lint
+npm run notices -- --check
 cd src-tauri
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+After adding, removing or updating a dependency (Cargo or npm), run `npm run notices` and commit the regenerated `THIRD-PARTY-NOTICES.txt`; CI fails while it is out of date.
 
 ### Integration tests
 
@@ -220,3 +223,16 @@ Saved connections, snippets, known hosts and pinned certificates are in `nightpr
 ## Changelog
 
 See [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+Nightprowl is licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <https://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Nightprowl by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+
+Nightprowl includes third-party crates and npm packages under their own licenses (mostly MIT, Apache-2.0 and BSD); their notices are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), which every installer ships next to the program along with both license files. Windows builds also bundle [VcXsrv](https://sourceforge.net/projects/vcxsrv/), which runs as a separate program and keeps its own license (GPL-3.0); it is not covered by the licenses above.

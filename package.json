@@ -2,13 +2,15 @@
   "name": "nightprowl",
   "private": true,
   "version": "0.2.0",
+  "license": "MIT OR Apache-2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "lint": "eslint . --max-warnings 0 && tsc -b --noEmit",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "notices": "node scripts/generate-notices.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

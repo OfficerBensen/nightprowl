@@ -132,7 +132,7 @@ Show the negotiated algorithms in the session tab's info panel.
 
 \- Unit tests for db, secrets and crypto-profile logic; integration tests against a local OpenSSH container
 
-\- Explain any new dependency (why it, what it pulls in) before adding it
+\- Explain any new dependency (why it, what it pulls in) before adding it; after any dependency change run `npm run notices` and commit THIRD-PARTY-NOTICES.txt (CI checks it; scripts/generate-notices.mjs). License: MIT OR Apache-2.0
 
 \- Small commits, one feature each; update the Progress section at the end of each phase
 

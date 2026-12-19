@@ -59,6 +59,8 @@ jobs:
 
       - run: npm ci
       - run: npm run lint
+      # THIRD-PARTY-NOTICES.txt must match the dependencies (npm run notices).
+      - run: npm run notices -- --check
       # tauri::generate_context! needs the built frontend (frontendDist) to exist.
       - run: npm run build
 
