@@ -75,11 +75,11 @@ The current version is **0.3.0** ([release notes](https://github.com/OfficerBens
 
 | Platform | File |
 | --- | --- |
-| Windows (x64) | [`Nightprowl_0.3.0_x64-setup.exe`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_x64-setup.exe) (per-user, recommended) or [`Nightprowl_0.3.0_x64_en-US.msi`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_x64_en-US.msi) |
+| Windows (x64) | [`Nightprowl_0.3.0_x64-setup.exe`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_x64-setup.exe) (per-user, recommended) or [`Nightprowl_0.3.0_x64_en-US.msi`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_x64_en-US.msi), or the portable [`Nightprowl_0.3.0_x64-portable.zip`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_x64-portable.zip) (no install) |
 | Linux (x64) | [`.deb`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_amd64.deb) (Debian, Ubuntu), [`.rpm`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl-0.3.0-1.x86_64.rpm) (Fedora, RHEL, openSUSE) or [`.AppImage`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_amd64.AppImage) (any distro) |
 | macOS (Apple silicon and Intel) | [`Nightprowl_0.3.0_universal.dmg`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_universal.dmg) |
 
-The Windows installers include VcXsrv for SSH X11 forwarding, so no separate X server is needed. Each release also has `SHA256SUMS` files for checking the downloads. Older versions are on the [releases page](https://github.com/OfficerBensen/nightprowl/releases).
+The Windows installers include VcXsrv for SSH X11 forwarding, so no separate X server is needed. The portable zip needs no install: unzip it anywhere and run `nightprowl.exe`, keeping the `vcxsrv` folder next to it. It needs the WebView2 runtime (part of Windows 11 and current Windows 10), and saved connections and passwords stay in the Windows profile of the PC it runs on, not in the folder. Each release also has `SHA256SUMS` files for checking the downloads. Older versions are on the [releases page](https://github.com/OfficerBensen/nightprowl/releases).
 
 The 0.3.0 installers are **unsigned** (later releases are signed once the signing secrets are set up; see [Code signing](#code-signing)):
 - **Windows**: SmartScreen warns the first time; choose "More info" → "Run anyway".
@@ -123,7 +123,7 @@ This makes a self-contained executable (frontend and database migrations embedde
 - **Linux**: deb, rpm and AppImage (depend on pcsc-lite)
 - **macOS**: .app and .dmg
 
-Publishing a GitHub release runs the [Release workflow](.github/workflows/release.yml), which builds the Windows, Linux and macOS installers from the release's tag and attaches them.
+Publishing a GitHub release runs the [Release workflow](.github/workflows/release.yml), which builds the Windows, Linux and macOS installers from the release's tag and attaches them, together with a Windows portable zip made from the NSIS installer's files.
 
 ### Code signing
 
