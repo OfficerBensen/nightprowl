@@ -83,7 +83,7 @@ The current version is **0.3.0** ([release notes](https://github.com/OfficerBens
 | Platform | File |
 | --- | --- |
 | Windows (x64) | [`Nightprowl_0.3.0_x64-setup.exe`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_x64-setup.exe) (per-user, recommended) or [`Nightprowl_0.3.0_x64_en-US.msi`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_x64_en-US.msi), or the portable [`Nightprowl_0.3.0_x64-portable.zip`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_x64-portable.zip) (no install) |
-| Linux (x64) | [`.deb`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_amd64.deb) (Debian, Ubuntu), [`.rpm`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl-0.3.0-1.x86_64.rpm) (Fedora, RHEL, openSUSE) or [`.AppImage`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_amd64.AppImage) (any distro) |
+| Linux (x64) | [`.deb`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_amd64.deb) (Debian, Ubuntu), [`.rpm`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl-0.3.0-1.x86_64.rpm) (Fedora, openSUSE, RHEL 10 with EPEL) or [`.AppImage`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_amd64.AppImage) (other distros with glibc 2.35 or newer) |
 | macOS (Apple silicon and Intel) | [`Nightprowl_0.3.0_universal.dmg`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.3.0/Nightprowl_0.3.0_universal.dmg) |
 
 The Windows installers include VcXsrv for SSH X11 forwarding, so no separate X server is needed. The portable zip needs no install: unzip it anywhere and run `nightprowl.exe`, keeping the `vcxsrv` folder next to it. It needs the WebView2 runtime (part of Windows 11 and current Windows 10), and saved connections and passwords stay in the Windows profile of the PC it runs on, not in the folder. Each release also has `SHA256SUMS` files for checking the downloads. Older versions are on the [releases page](https://github.com/OfficerBensen/nightprowl/releases).
@@ -92,6 +92,14 @@ The 0.3.0 installers are **unsigned** (later releases are signed once the signin
 - **Windows**: SmartScreen warns the first time; choose "More info" → "Run anyway".
 - **macOS**: Gatekeeper blocks the app the first time; right-click it in Finder and choose Open.
 - **Linux**: smart cards need the `pcscd` service. The deb and rpm install the PC/SC library; with the AppImage, install pcsc-lite yourself.
+- **RHEL 9** (and Rocky, Alma and CentOS Stream 9): neither the rpm nor the AppImage runs there directly. RHEL 9 has no WebKitGTK 4.1 package, and its glibc (2.34) is too old for the AppImage. Run the rpm in a Fedora [toolbox](https://containertoolbx.org) instead. Run these as your normal user, from the desktop:
+
+  ```sh
+  sudo dnf install toolbox
+  toolbox create --distro fedora --release 44 nightprowl
+  toolbox run --container nightprowl sudo dnf install ~/Downloads/Nightprowl-0.3.0-1.x86_64.rpm
+  toolbox run --container nightprowl nightprowl
+  ```
 
 Or build from source (below).
 
