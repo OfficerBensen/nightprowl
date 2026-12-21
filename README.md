@@ -100,6 +100,12 @@ The 0.3.0 installers are **unsigned** (later releases are signed once the signin
   toolbox run --container nightprowl sudo dnf install ~/Downloads/Nightprowl-0.3.0-1.x86_64.rpm
   toolbox run --container nightprowl nightprowl
   ```
+- **SUSE** (SLES 15 SP7, openSUSE): the 0.3.0 rpm asks for the PC/SC library by its Fedora package name (`pcsc-lite-libs`), which SUSE calls `libpcsclite1`. Install that, then install the rpm without the dependency check:
+
+  ```sh
+  sudo zypper install libpcsclite1
+  sudo rpm -ivh --nodeps ~/Downloads/Nightprowl-0.3.0-1.x86_64.rpm
+  ```
 
 Or build from source (below).
 

@@ -59,7 +59,7 @@
     },
     "linux": {
       "deb": { "depends": ["libpcsclite1"] },
-      "rpm": { "depends": ["pcsc-lite-libs"] }
+      "rpm": { "depends": ["libpcsclite.so.1()(64bit)"] }
     },
     "icon": [
       "icons/32x32.png",
