@@ -161,9 +161,9 @@ Show the negotiated algorithms in the session tab's info panel.
 \- \[x] Phase 8 — standalone app: `npm run tauri build` makes a self-contained release exe (frontend and migrations embedded) and installers (Windows NSIS per-user + MSI with the WebView2 bootstrapper; Linux deb/rpm/AppImage depend on pcsc-lite; macOS app/dmg). Unsigned.
 
 
-\## Next release (0.3.0) — TODO
+\## Release 0.3.0 — done
 
-All of these are planned for 0.3.0. Tick each one off here when it lands.
+All of these shipped in 0.3.0.
 
 \- \[x] Shared clipboard for RDP and VNC, opt-in per connection (clipboard contents can hold secrets; never log them)
 
