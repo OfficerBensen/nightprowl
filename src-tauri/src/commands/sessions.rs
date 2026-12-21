@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 
 use super::AppState;
 use super::desktop_window::{self, Area, DesktopWindows};
-use crate::db::models::{Connection, Protocol};
+use crate::db::models::{Connection, Protocol, normalize_username};
 use crate::db::repo;
 use crate::db::window_geometry::WindowGeometry;
 use crate::error::{AppError, AppResult};
@@ -94,7 +94,8 @@ fn jump_hops(state: &AppState, connection: &Connection) -> AppResult<Vec<JumpHop
 
 /// Starts an RDP session for a saved connection. Like `open_ssh_session`; `frames`
 /// receives the binary frame messages described in rdp/frames.rs. `width` and `height`
-/// are the desired desktop size in pixels.
+/// are the desired desktop size in pixels. `username` is the one typed at the sign-in
+/// prompt; it replaces the saved one for this session only.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn open_rdp_session(
@@ -104,11 +105,12 @@ pub async fn open_rdp_session(
     connection_id: String,
     width: u32,
     height: u32,
+    username: Option<String>,
     secret: Option<Zeroizing<String>>,
     frames: Channel<InvokeResponseBody>,
 ) -> AppResult<()> {
     let id = parse_id(&session_id)?;
-    let (connection, secret_ref) = {
+    let (mut connection, secret_ref) = {
         let conn = state.db.lock()?;
         repo::get_connection_with_ref(&conn, &connection_id)?
     };
@@ -118,7 +120,10 @@ pub async fn open_rdp_session(
             connection.protocol.as_str()
         )));
     }
-    let secret = resolve_secret(&state, &connection, secret_ref.is_some(), secret)?;
+    let other_user = apply_typed_username(&mut connection, username.as_deref())?;
+    // The stored password belongs to the saved username; never send it for another one.
+    let has_ref = secret_ref.is_some() && !other_user;
+    let secret = resolve_secret(&state, &connection, has_ref, secret)?;
     let (width, height) = clamp_desktop_size(width, height);
     let events: Arc<dyn EventSink> = Arc::new(app);
     state.sessions.open_rdp(
@@ -133,6 +138,18 @@ pub async fn open_rdp_session(
             frames: Box::new(move |msg| frames.send(InvokeResponseBody::Raw(msg)).is_ok()),
         },
     )
+}
+
+/// Uses the username typed at the sign-in prompt, if any, instead of the saved one.
+/// Returns whether it is a different user.
+fn apply_typed_username(connection: &mut Connection, typed: Option<&str>) -> AppResult<bool> {
+    let Some(typed) = typed else {
+        return Ok(false);
+    };
+    let typed = normalize_username(typed)?;
+    let other = typed != connection.username;
+    connection.username = typed;
+    Ok(other)
 }
 
 /// Starts a VNC session for a saved connection; like `open_rdp_session`. `width` and
@@ -527,4 +544,27 @@ pub fn open_external_url(app: AppHandle, url: String) -> AppResult<()> {
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|e| AppError::Internal(format!("could not open the link: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Db;
+    use crate::db::models::tests::ssh_input;
+
+    #[test]
+    fn typed_username_replaces_the_saved_one() {
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.lock().unwrap();
+        let id = Uuid::new_v4().to_string();
+        let mut c = repo::insert_connection(&conn, &id, ssh_input(), None).unwrap();
+
+        assert!(!apply_typed_username(&mut c, None).unwrap());
+        assert!(!apply_typed_username(&mut c, Some(" deploy ")).unwrap());
+        assert_eq!(c.username, "deploy");
+        // Another user: the stored password must not be used.
+        assert!(apply_typed_username(&mut c, Some("CORP\\alice")).unwrap());
+        assert_eq!(c.username, "CORP\\alice");
+        assert!(apply_typed_username(&mut c, Some("a\nb")).is_err());
+    }
 }

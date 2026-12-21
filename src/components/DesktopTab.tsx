@@ -54,7 +54,15 @@ const BACKEND = {
     resize: ipc.rdpResize,
   },
   vnc: {
-    open: ipc.openVncSession,
+    open: (
+      id: string,
+      connectionId: string,
+      width: number,
+      height: number,
+      _username: string | null,
+      secret: string | null,
+      frames: Channel<ArrayBuffer>,
+    ) => ipc.openVncSession(id, connectionId, width, height, secret, frames),
     input: (id: string, events: InputEvent[]) => ipc.vncInput(id, events as VncInputEvent[]),
     resize: ipc.vncResize,
   },
@@ -143,6 +151,10 @@ export function DesktopTab({
   const [info, setInfo] = useState<{ rdp: RdpInfo | null; vnc: VncInfo | null } | null>(null);
   const [hostKey, setHostKey] = useState<HostKeyRequest | null>(null);
   const [secretPrompt, setSecretPrompt] = useState<string | null | false>(false);
+  /** RDP: the username the sign-in prompt starts from (the saved one, or the last one typed). */
+  const [promptUser, setPromptUser] = useState(connection.username);
+  /** The username of the running attempt, for the "rejected" message. */
+  const attemptUserRef = useRef(connection.username);
   /** A hop of the VNC connection's SSH tunnel needs a secret; answered straight to the backend. */
   const [jumpSecret, setJumpSecret] = useState<SecretRequest | null>(null);
   const [showInfo, setShowInfo] = useState(false);
@@ -203,10 +215,14 @@ export function DesktopTab({
     } else if (s.state === "error") {
       if (s.error.kind === "secret_required") setSecretPrompt(null);
       else if (s.error.kind === "auth_failed" && connRef.current.authMethod === "password")
-        setSecretPrompt(`The server rejected the sign-in for "${connRef.current.username}". Check the password and try again.`);
+        setSecretPrompt(
+          protocol === "rdp"
+            ? `The server rejected the sign-in for "${attemptUserRef.current}". Check the username and password and try again.`
+            : `The server rejected the sign-in for "${connRef.current.username}". Check the password and try again.`,
+        );
     }
     reconnectOnStatus(s);
-  }, [reconnectOnStatus, syncClipboard]);
+  }, [protocol, reconnectOnStatus, syncClipboard]);
 
   const drawMessage = useCallback((buf: ArrayBuffer) => {
     const canvas = canvasRef.current;
@@ -257,11 +273,13 @@ export function DesktopTab({
   }, []);
 
   const connect = useCallback(
-    async (secret: string | null) => {
+    async (secret: string | null, username: string | null = null) => {
       endSession();
       const gen = genRef.current;
       const viewport = viewportRef.current;
       if (!viewport) return;
+      attemptUserRef.current = username ?? connRef.current.username;
+      if (username !== null) setPromptUser(username);
       setSecretPrompt(false);
       setHostKey(null);
       setInfo(null);
@@ -290,7 +308,7 @@ export function DesktopTab({
       };
       const { width, height } = desktopSize(viewport);
       try {
-        await BACKEND[protocol].open(id, connRef.current.id, width, height, secret, frames);
+        await BACKEND[protocol].open(id, connRef.current.id, width, height, username, secret, frames);
       } catch (e) {
         if (sessionRef.current?.id === id)
           applyStatus({ state: "error", error: { kind: "invalid", message: errorMessage(e) } });
@@ -598,6 +616,8 @@ export function DesktopTab({
   const ended = status.state === "closed" || status.state === "error";
   const connected = status.state === "connected";
 
+  /** RDP: who actually signed in, which may not be the saved username. */
+  const shownUser = info?.rdp?.username ?? connection.username;
   /** The VNC connection's SSH tunnel, outermost hop first. */
   const tunnel = info?.vnc?.tunnel ?? [];
 
@@ -606,7 +626,7 @@ export function DesktopTab({
       <div className="session-bar">
         <span className={`dot dot-${status.state}`} aria-hidden="true" />
         <span className="session-target">
-          {connection.username ? `${connection.username}@` : ""}
+          {shownUser ? `${shownUser}@` : ""}
           {connection.host}:{connection.port}
         </span>
         {info?.rdp?.security === "TLS" && (
@@ -821,7 +841,8 @@ export function DesktopTab({
             <SecretDialog
               kind="password"
               message={secretPrompt}
-              onSubmit={(secret) => void connect(secret)}
+              username={protocol === "rdp" ? promptUser : undefined}
+              onSubmit={(secret, username) => void connect(secret, username)}
               onCancel={() => {
                 setSecretPrompt(false);
                 disconnect();

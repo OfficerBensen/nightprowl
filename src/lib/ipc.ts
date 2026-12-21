@@ -182,6 +182,8 @@ export interface SessionError {
 
 /** Mirrors `rdp::RdpInfo`. */
 export interface RdpInfo {
+  /** Who signed in: the saved username, or the one typed at the prompt. */
+  username: string;
   /** "NLA (CredSSP)" or "TLS". */
   security: string;
   tlsVersion: string;
@@ -417,19 +419,21 @@ export const ipc = {
   openSshSession: (sessionId: string, connectionId: string, cols: number, rows: number, secret: string | null) =>
     invoke<null>("open_ssh_session", { sessionId, connectionId, cols, rows, secret }),
   /** Starts an RDP session; subscribe with `listenSession(sessionId, …)` first. Frames arrive on
-   * `frames` as binary messages (see src-tauri/src/rdp/frames.rs). */
+   * `frames` as binary messages (see src-tauri/src/rdp/frames.rs). `username`, typed at the
+   * prompt, replaces the saved one for this session. */
   openRdpSession: (
     sessionId: string,
     connectionId: string,
     width: number,
     height: number,
+    username: string | null,
     secret: string | null,
     frames: Channel<ArrayBuffer>,
-  ) => invoke<null>("open_rdp_session", { sessionId, connectionId, width, height, secret, frames }),
+  ) => invoke<null>("open_rdp_session", { sessionId, connectionId, width, height, username, secret, frames }),
   rdpInput: (sessionId: string, events: RdpInputEvent[]) => invoke<null>("rdp_input", { sessionId, events }),
   rdpResize: (sessionId: string, width: number, height: number) =>
     invoke<null>("rdp_resize", { sessionId, width, height }),
-  /** Starts a VNC session; like `openRdpSession`. */
+  /** Starts a VNC session; like `openRdpSession`, but always with the saved username. */
   openVncSession: (
     sessionId: string,
     connectionId: string,

@@ -39,6 +39,7 @@ Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript fron
 - Transfers bar listing every session's transfers
 
 **RDP** (IronRDP)
+- The sign-in prompt takes a username and password, for that session only
 - NLA or TLS, chosen by the server; a "No NLA" badge when the session is TLS-only
 - The remote desktop follows the tab size; Ctrl+Alt+Del button
 - Smart-card redirection: the remote Windows session sees your local reader

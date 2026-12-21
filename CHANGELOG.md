@@ -24,6 +24,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The connection list can be resized: drag its right edge (or focus it and use the arrow keys), double-click it to reset. The width is remembered.
 - Code signing for release builds. The Release workflow signs Windows builds with Authenticode (through Azure Artifact Signing or a .pfx certificate, timestamped) and macOS builds with a Developer ID, hardened runtime and notarization, then checks every signature, including every program and DLL inside the Windows installers. The bundled VcXsrv files are signed too, except those already signed by Microsoft. It signs only when the repository has the signing secrets; with none it builds unsigned as before, and with only some it fails. `scripts/setup-windows-signing.ps1` sets up signing for a local Windows build too, including with a certificate on a USB token. See "Code signing" in the README.
 
+### Changed
+
+- The RDP sign-in prompt asks for a username as well as a password. It starts from the connection's saved username; what you type is used for that session only and is not saved. The tab shows who signed in.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added
