@@ -2,7 +2,7 @@
 
 A desktop remote-connection manager for Windows, Linux and macOS. Save your connections, open many sessions at once in tabs, and work over SSH, SFTP, RDP and VNC from one window.
 
-Nightprowl is single-user and local only: no account, no cloud sync, no telemetry. Passwords and passphrases live in your operating system's keyring, never in the app's database.
+Nightprowl is single-user and local only: no account, no cloud sync, no telemetry. Apart from the servers you connect to, it contacts only GitHub, and only to check for updates: when you ask, or at startup if you turn that on. Passwords and passphrases live in your operating system's keyring, never in the app's database.
 
 Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript frontend.
 
@@ -52,6 +52,10 @@ Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript fron
 - Light and dark mode (follows the system by default), several palettes per mode, accent color
 - Window and terminal text size: **Ctrl +**, **Ctrl -**, **Ctrl 0**
 
+**Updates and feedback**
+- **Check for updates** in the About dialog compares your version with the latest GitHub release and shows its notes and a link to download it; nothing is downloaded or installed for you. Checking at startup is off until you turn it on there
+- **Report issue** in the app bar opens a new GitHub issue in your browser, started with the app version, operating system and CPU type. The app shows that text first, and you submit the issue with your own GitHub account
+
 ## Security
 
 - **Secrets stay in the OS keyring** (Windows Credential Manager, macOS Keychain, Linux Secret Service). SQLite holds only a reference. Secrets are zeroized after use and never logged.
@@ -59,6 +63,7 @@ Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript fron
 - **Changed host keys and certificates are rejected** unless you confirm the change. RDP and VNC server certificates trusted by the OS are accepted; others are pinned on first connect. Trust is decided before any credential is sent.
 - **Smart cards**: the private key never leaves the card; all signing happens on the card through PKCS#11. The PIN is used once to log in and then cleared; the card session ends when the card is removed or you choose "Lock smart cards".
 - **Strict Tauri capabilities and CSP**: the frontend gets only the commands it uses and never opens network sockets.
+- **Update checks** are one anonymous HTTPS request from the backend for the public list of releases. It carries no identifier, version or connection data; GitHub sees your IP address, as with any web request. The answer is treated as untrusted: the notes are shown as plain text, and links are built from the project's own address.
 
 ### SSH crypto profiles
 
@@ -213,13 +218,14 @@ src-tauri/src/
   ssh/  sftp/        SSH (russh), X11 forwarding, SFTP (russh-sftp)
   rdp/  vnc/         IronRDP sessions, our own RFB client
   smartcard/         PKCS#11 (cryptoki) and PC/SC
+  github.rs          Update check and issue reports
 src-tauri/migrations Numbered SQL migrations
 src-tauri/tests/     Container definitions for integration tests
 ```
 
 ### Where data lives
 
-Saved connections, snippets, known hosts and pinned certificates are in `nightprowl.db` in the app data folder (on Windows `%APPDATA%\dev.nightprowl.app`, on macOS `~/Library/Application Support/dev.nightprowl.app`, on Linux `~/.local/share/dev.nightprowl.app`). Secrets are in the OS keyring. Appearance settings, the connection list's width and the ids of recently opened connections (for Quick connect) are in the webview's local storage.
+Saved connections, snippets, known hosts, pinned certificates and app settings are in `nightprowl.db` in the app data folder (on Windows `%APPDATA%\dev.nightprowl.app`, on macOS `~/Library/Application Support/dev.nightprowl.app`, on Linux `~/.local/share/dev.nightprowl.app`). Secrets are in the OS keyring. Appearance settings, the connection list's width and the ids of recently opened connections (for Quick connect) are in the webview's local storage.
 
 ## Changelog
 

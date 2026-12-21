@@ -45,6 +45,11 @@ const COMMANDS: &[&str] = &[
     "list_snippets",
     "save_snippet",
     "delete_snippet",
+    "check_for_updates",
+    "startup_update_check",
+    "set_startup_update_check",
+    "issue_report",
+    "open_project_page",
 ];
 
 fn main() {

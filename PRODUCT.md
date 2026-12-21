@@ -53,7 +53,7 @@ What neighbouring tools (Termius, MobaXterm, Royal TS, Remmina) can't all truthf
 ## Product Principles
 
 1. **Safe by default, unsafe only on purpose.** Weaker options exist for real old gear, but they are opt-in per connection and always visibly marked.
-2. **Nothing leaves the machine.** No account, cloud or telemetry; secrets stay in the OS keyring or on the card.
+2. **Nothing leaves the machine.** No account, cloud or telemetry; secrets stay in the OS keyring or on the card. The one exception, the update check, asks GitHub for the release list and sends nothing about the user; at startup it is opt-in.
 3. **Built for an all-day shift.** Dense, fast and keyboard-first; many sessions must stay legible and calm for hours.
 4. **One window for every protocol.** SSH, SFTP, RDP and VNC behave alike: same tabs, prompts, status and reconnect.
 5. **Say what is true.** Prompts and badges state the real security state of a session plainly, never reassure beyond it.

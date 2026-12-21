@@ -227,6 +227,7 @@ button > .icon:only-child { margin-inline: auto; }
 .toolbar-icons { display: flex; gap: 2px; flex-shrink: 0; }
 .toolbar-icons .icon-btn { display: grid; place-items: center; padding: 6px; border-radius: 6px; }
 .toolbar-icons .icon-btn:hover:not(:disabled) { background: var(--hover); }
+.toolbar-icons .update-btn { padding: 6px 8px; font-size: var(--text-body); font-weight: 600; white-space: nowrap; }
 
 /* Badges */
 .badge {
@@ -494,7 +495,19 @@ body.resizing-column, body.resizing-column * { cursor: row-resize !important; us
 .conflict-actions { flex-wrap: wrap; }
 .about { flex-direction: row; align-items: flex-start; gap: 18px; }
 .about img { width: 64px; height: 64px; flex-shrink: 0; }
-.about-text { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.about-text { display: flex; flex-direction: column; gap: 10px; min-width: 0; flex: 1; }
+.about, .report-issue { max-height: calc(100vh - 32px); overflow: auto; }
+.report-issue .plain-text { max-height: none; flex-shrink: 0; }
+.about-updates {
+  display: flex; flex-direction: column; gap: 10px; padding: 12px 0; border: solid var(--border); border-width: 1px 0;
+}
+.about-updates > [role="status"]:empty { display: none; }
+.about-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Text shown exactly as it is: an issue's starting text, release notes. */
+.plain-text {
+  max-height: min(240px, 30vh); overflow: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--field); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+}
 
 /* SFTP files panel */
 .session-body { flex: 1; display: flex; min-height: 0; }

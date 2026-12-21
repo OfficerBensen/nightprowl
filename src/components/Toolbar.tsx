@@ -12,7 +12,10 @@ interface Props {
   onQuickConnect: () => void;
   onSmartCards: () => void;
   onAppearance: () => void;
+  onReportIssue: () => void;
   onAbout: () => void;
+  /** A newer release to offer beside the icons, or null. */
+  updateVersion: string | null;
 }
 
 function PaletteIcon() {
@@ -204,6 +207,7 @@ export function Toolbar(props: Props) {
     { key: "known-hosts", label: "Known hosts", onClick: props.onKnownHosts },
     { key: "snippets", label: "Snippets", onClick: props.onSnippets },
     { key: "smart-cards", label: "Smart cards", onClick: props.onSmartCards },
+    { key: "report", label: "Report issue", title: "Report a problem on GitHub, in your browser", onClick: props.onReportIssue },
   ];
 
   const navRef = useRef<HTMLElement>(null);
@@ -252,6 +256,11 @@ export function Toolbar(props: Props) {
         </div>
       </nav>
       <div className="toolbar-icons">
+        {props.updateVersion && (
+          <button type="button" className="link update-btn" title="See what's new and get it" onClick={props.onAbout}>
+            Update to {props.updateVersion}
+          </button>
+        )}
         <button type="button" className="icon-btn" aria-label="Appearance" title="Appearance" onClick={props.onAppearance}>
           <PaletteIcon />
         </button>

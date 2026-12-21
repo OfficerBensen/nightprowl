@@ -2,6 +2,7 @@
 
 pub mod connections;
 pub mod desktop_window;
+pub mod github;
 pub mod known_hosts;
 pub mod sessions;
 pub mod sftp;

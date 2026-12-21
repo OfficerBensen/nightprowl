@@ -23,6 +23,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Quick connect** and **Home** in the app bar. Home (or clicking the logo) goes back to the start page; open sessions stay in their tabs.
 - The connection list can be resized: drag its right edge (or focus it and use the arrow keys), double-click it to reset. The width is remembered.
 - Code signing for release builds. The Release workflow signs Windows builds with Authenticode (through Azure Artifact Signing or a .pfx certificate, timestamped) and macOS builds with a Developer ID, hardened runtime and notarization, then checks every signature, including every program and DLL inside the Windows installers. The bundled VcXsrv files are signed too, except those already signed by Microsoft. It signs only when the repository has the signing secrets; with none it builds unsigned as before, and with only some it fails. `scripts/setup-windows-signing.ps1` sets up signing for a local Windows build too, including with a certificate on a USB token. See "Code signing" in the README.
+- Update check: **Check for updates** in the About dialog asks GitHub for the latest release and, when it is newer, shows its version, its notes and a button that opens its download page. Nothing is downloaded or installed. **Check for updates when Nightprowl starts** is there too, off by default; when it finds a newer version, the app bar shows it. The request carries nothing about you, your connections or your version.
+- **Report issue** in the app bar and the About dialog: opens a new GitHub issue in your browser, started with the app version, operating system and CPU type, after showing you that text. You submit it with your own GitHub account.
 
 ### Changed
 

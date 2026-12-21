@@ -20,6 +20,24 @@ export interface AppInfo {
   version: string;
 }
 
+/** Mirrors `UpdateCheck` in src-tauri/src/github.rs. `notes` is untrusted: show it as plain text only. */
+export type UpdateCheck = { status: "up_to_date" } | AvailableUpdate;
+
+export interface AvailableUpdate {
+  status: "available";
+  version: string;
+  notes: string;
+}
+
+/** The text a new GitHub issue starts with. */
+export interface IssueReport {
+  title: string;
+  body: string;
+}
+
+/** The project's own GitHub pages; the backend builds the address. */
+export type ProjectPage = { page: "new_issue" } | { page: "releases" } | { page: "release"; version: string };
+
 export type Protocol = "ssh" | "sftp" | "rdp" | "vnc";
 export type AuthMethod = "none" | "password" | "key" | "agent" | "smartcard";
 export type CryptoProfile = "modern" | "fips" | "legacy";
@@ -396,6 +414,12 @@ export interface SnippetInput {
 
 export const ipc = {
   appInfo: () => invoke<AppInfo>("app_info"),
+  /** Asks GitHub for the newest release. */
+  checkForUpdates: () => invoke<UpdateCheck>("check_for_updates"),
+  startupUpdateCheck: () => invoke<boolean>("startup_update_check"),
+  setStartupUpdateCheck: (enabled: boolean) => invoke<null>("set_startup_update_check", { enabled }),
+  issueReport: () => invoke<IssueReport>("issue_report"),
+  openProjectPage: (page: ProjectPage) => invoke<null>("open_project_page", { page }),
 
   listConnections: () => invoke<Connection[]>("list_connections"),
   createConnection: (input: ConnectionInput, secret: string | null) =>
