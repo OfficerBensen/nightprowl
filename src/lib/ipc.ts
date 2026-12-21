@@ -428,6 +428,9 @@ export const ipc = {
     invoke<Connection>("update_connection", { id, input, secret }),
   deleteConnection: (id: string) => invoke<null>("delete_connection", { id }),
   duplicateConnection: (id: string) => invoke<Connection>("duplicate_connection", { id }),
+  /** Moves it into a folder (null: Ungrouped), before another connection there or (null) to the end. */
+  moveConnection: (id: string, folderId: string | null, beforeId: string | null) =>
+    invoke<null>("move_connection", { id, folderId, beforeId }),
 
   listFolders: () => invoke<Folder[]>("list_folders"),
   createFolder: (input: FolderInput) => invoke<Folder>("create_folder", { input }),

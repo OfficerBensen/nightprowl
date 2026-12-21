@@ -91,7 +91,8 @@ pub fn update_folder(conn: &SqliteConn, id: &str, input: FolderInput) -> AppResu
     get_folder(conn, id)
 }
 
-/// Deletes a folder. Its subfolders and connections move up to the folder's parent.
+/// Deletes a folder. Its subfolders and connections move up to the folder's parent; the
+/// connections go after the ones already there, in the order they had.
 pub fn delete_folder(conn: &SqliteConn, id: &str) -> AppResult<()> {
     let folder = get_folder(conn, id)?;
     conn.execute(
@@ -99,8 +100,12 @@ pub fn delete_folder(conn: &SqliteConn, id: &str) -> AppResult<()> {
         params![id, folder.parent_id],
     )?;
     conn.execute(
-        "UPDATE connections SET folder_id = ?2 WHERE folder_id = ?1",
-        params![id, folder.parent_id],
+        "UPDATE connections SET folder_id = ?2, position = position + ?3 WHERE folder_id = ?1",
+        params![
+            id,
+            folder.parent_id,
+            end_position(conn, folder.parent_id.as_deref())?
+        ],
     )?;
     conn.execute("DELETE FROM folders WHERE id = ?1", [id])?;
     Ok(())
@@ -219,11 +224,22 @@ fn write_forwards(conn: &SqliteConn, id: &str, forwards: &[PortForward]) -> AppR
     Ok(())
 }
 
+/// The position after the last connection of a folder (`None`: of the ungrouped ones).
+fn end_position(conn: &SqliteConn, folder_id: Option<&str>) -> AppResult<i64> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(MAX(position) + 1, 0) FROM connections WHERE folder_id IS ?1",
+        [folder_id],
+        |r| r.get(0),
+    )?)
+}
+
+/// Every connection. Those of one folder come in their saved order; the folders themselves
+/// are interleaved, so callers group by folder or sort by name.
 pub fn list_connections(conn: &SqliteConn) -> AppResult<Vec<Connection>> {
     let mut tags = tags_by_connection(conn)?;
     let mut forwards = forwards_by_connection(conn, None)?;
     let mut stmt = conn.prepare(&format!(
-        "SELECT {CONNECTION_COLUMNS} FROM connections ORDER BY name COLLATE NOCASE"
+        "SELECT {CONNECTION_COLUMNS} FROM connections ORDER BY position, name COLLATE NOCASE"
     ))?;
     let rows = stmt.query_map([], connection_from_row)?;
     let mut out = Vec::new();
@@ -363,7 +379,60 @@ fn write_tags(conn: &SqliteConn, id: &str, tags: &[String]) -> AppResult<()> {
     Ok(())
 }
 
-/// Inserts a connection. `input` is normalized here; `secret_ref` is the keyring account
+/// Moves a connection into a folder (`None`: Ungrouped), before the connection `before_id`
+/// or, without one, to the end. Touches nothing but folders and positions. Run inside a
+/// transaction.
+pub fn move_connection(
+    conn: &SqliteConn,
+    id: &str,
+    folder_id: Option<&str>,
+    before_id: Option<&str>,
+) -> AppResult<()> {
+    get_connection(conn, id)?;
+    check_folder(conn, folder_id)?;
+    let mut order: Vec<String> = conn
+        .prepare(
+            "SELECT id FROM connections WHERE folder_id IS ?1 AND id <> ?2 \
+             ORDER BY position, name COLLATE NOCASE",
+        )?
+        .query_map(params![folder_id, id], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let at = match before_id {
+        None => order.len(),
+        Some(before) => order.iter().position(|x| x == before).ok_or_else(|| {
+            AppError::InvalidInput("the connection to place it before is not in that folder".into())
+        })?,
+    };
+    order.insert(at, id.to_owned());
+    let mut stmt =
+        conn.prepare("UPDATE connections SET folder_id = ?2, position = ?3 WHERE id = ?1")?;
+    for (position, id) in order.iter().enumerate() {
+        stmt.execute(params![
+            id,
+            folder_id,
+            i64::try_from(position).unwrap_or(i64::MAX)
+        ])?;
+    }
+    Ok(())
+}
+
+/// Puts a connection directly after another one, in that one's folder.
+pub fn move_connection_after(conn: &SqliteConn, id: &str, after: &Connection) -> AppResult<()> {
+    let folder_id = after.folder_id.as_deref();
+    let next: Option<String> = conn
+        .prepare(
+            "SELECT id FROM connections WHERE folder_id IS ?1 AND id <> ?2 \
+             ORDER BY position, name COLLATE NOCASE",
+        )?
+        .query_map(params![folder_id, id], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .skip_while(|x| *x != after.id)
+        .nth(1);
+    move_connection(conn, id, folder_id, next.as_deref())
+}
+
+/// Inserts a connection at the end of its folder. `input` is normalized here; `secret_ref` is the keyring account
 /// if a secret is (about to be) stored for it.
 pub fn insert_connection(
     conn: &SqliteConn,
@@ -377,8 +446,8 @@ pub fn insert_connection(
     let ts = now();
     conn.execute(
         &format!(
-            "INSERT INTO connections ({CONNECTION_COLUMNS}) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17)"
+            "INSERT INTO connections ({CONNECTION_COLUMNS}, position) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17, ?18)"
         ),
         params![
             id,
@@ -398,6 +467,7 @@ pub fn insert_connection(
             input.jump_host_id,
             secret_ref,
             ts,
+            end_position(conn, input.folder_id.as_deref())?,
         ],
     )?;
     write_tags(conn, id, &input.tags)?;
@@ -405,6 +475,7 @@ pub fn insert_connection(
     get_connection(conn, id)
 }
 
+/// Saves an edited connection. It keeps its place, or goes to the end of its new folder.
 pub fn update_connection(
     conn: &SqliteConn,
     id: &str,
@@ -418,7 +489,8 @@ pub fn update_connection(
         "UPDATE connections SET name = ?2, protocol = ?3, host = ?4, port = ?5, username = ?6, \
          auth_method = ?7, key_path = ?8, folder_id = ?9, notes = ?10, crypto_profile = ?11, \
          x11_forwarding = ?12, shared_clipboard = ?13, desktop_scaling = ?14, jump_host_id = ?15, \
-         secret_ref = ?16, updated_at = ?17 WHERE id = ?1",
+         secret_ref = ?16, updated_at = ?17, \
+         position = CASE WHEN folder_id IS ?9 THEN position ELSE ?18 END WHERE id = ?1",
         params![
             id,
             input.name,
@@ -437,6 +509,7 @@ pub fn update_connection(
             input.jump_host_id,
             secret_ref,
             now(),
+            end_position(conn, input.folder_id.as_deref())?,
         ],
     )?;
     if changed == 0 {
@@ -619,6 +692,132 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM port_forwards", [], |r| r.get(0))
             .unwrap();
         assert_eq!(rows, 0);
+    }
+
+    /// Adds an SSH connection to a folder and returns its id.
+    fn add(conn: &SqliteConn, name: &str, folder: Option<&Folder>) -> String {
+        let mut input = ssh_input();
+        input.name = name.into();
+        input.folder_id = folder.map(|f| f.id.clone());
+        insert_connection(conn, &new_id(), input, None).unwrap().id
+    }
+
+    /// The names in a folder, in their saved order.
+    fn names(conn: &SqliteConn, folder: Option<&Folder>) -> Vec<String> {
+        list_connections(conn)
+            .unwrap()
+            .into_iter()
+            .filter(|c| c.folder_id.as_deref() == folder.map(|f| f.id.as_str()))
+            .map(|c| c.name)
+            .collect()
+    }
+
+    #[test]
+    fn moves_within_and_between_folders() {
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.lock().unwrap();
+        let f = folder(&conn, "Prod", None);
+        let c = add(&conn, "c", None);
+        let a = add(&conn, "a", None);
+        let b = add(&conn, "b", None);
+        let x = add(&conn, "x", Some(&f));
+        // New connections go to the end, not to their alphabetical place.
+        assert_eq!(names(&conn, None), ["c", "a", "b"]);
+
+        // Within a folder: up, down, to the end.
+        move_connection(&conn, &b, None, Some(&c)).unwrap();
+        assert_eq!(names(&conn, None), ["b", "c", "a"]);
+        move_connection(&conn, &b, None, Some(&a)).unwrap();
+        assert_eq!(names(&conn, None), ["c", "b", "a"]);
+        move_connection(&conn, &c, None, None).unwrap();
+        assert_eq!(names(&conn, None), ["b", "a", "c"]);
+
+        // Into a folder, before one there and at its end.
+        move_connection(&conn, &a, Some(&f.id), Some(&x)).unwrap();
+        move_connection(&conn, &c, Some(&f.id), None).unwrap();
+        assert_eq!(names(&conn, Some(&f)), ["a", "x", "c"]);
+        assert_eq!(names(&conn, None), ["b"]);
+
+        // Out to Ungrouped.
+        move_connection(&conn, &x, None, Some(&b)).unwrap();
+        assert_eq!(names(&conn, None), ["x", "b"]);
+        assert_eq!(names(&conn, Some(&f)), ["a", "c"]);
+    }
+
+    #[test]
+    fn a_move_changes_nothing_else() {
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.lock().unwrap();
+        let f = folder(&conn, "Prod", None);
+        let id = new_id();
+        let before = insert_connection(&conn, &id, ssh_input(), Some("ref")).unwrap();
+        move_connection(&conn, &id, Some(&f.id), None).unwrap();
+        let (after, secret_ref) = get_connection_with_ref(&conn, &id).unwrap();
+        assert_eq!(secret_ref.as_deref(), Some("ref"));
+        let expected = Connection {
+            folder_id: Some(f.id),
+            ..before
+        };
+        assert_eq!(after, expected);
+    }
+
+    #[test]
+    fn invalid_moves_are_refused_and_change_nothing() {
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.lock().unwrap();
+        let f = folder(&conn, "Prod", None);
+        let a = add(&conn, "a", None);
+        let b = add(&conn, "b", None);
+        let x = add(&conn, "x", Some(&f));
+        assert!(matches!(
+            move_connection(&conn, "nope", None, None),
+            Err(AppError::NotFound(_))
+        ));
+        for (folder, before) in [
+            (Some("nope"), None),
+            (None, Some("nope")),
+            (None, Some(x.as_str())), // in another folder
+            (None, Some(b.as_str())), // itself
+        ] {
+            assert!(matches!(
+                move_connection(&conn, &b, folder, before),
+                Err(AppError::InvalidInput(_))
+            ));
+        }
+        assert_eq!(names(&conn, None), ["a", "b"]);
+        assert_eq!(names(&conn, Some(&f)), ["x"]);
+        move_connection(&conn, &b, None, Some(&a)).unwrap();
+        assert_eq!(names(&conn, None), ["b", "a"]);
+    }
+
+    #[test]
+    fn editing_keeps_the_place_unless_the_folder_changes() {
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.lock().unwrap();
+        let f = folder(&conn, "Prod", None);
+        add(&conn, "x", Some(&f));
+        let a = add(&conn, "a", None);
+        add(&conn, "b", None);
+        let mut input = ConnectionInput::from(&get_connection(&conn, &a).unwrap());
+        input.name = "z".into();
+        update_connection(&conn, &a, input.clone(), None).unwrap();
+        assert_eq!(names(&conn, None), ["z", "b"]);
+        input.folder_id = Some(f.id.clone());
+        update_connection(&conn, &a, input, None).unwrap();
+        assert_eq!(names(&conn, Some(&f)), ["x", "z"]);
+    }
+
+    #[test]
+    fn deleting_a_folder_puts_its_connections_last_in_their_order() {
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.lock().unwrap();
+        let f = folder(&conn, "Prod", None);
+        add(&conn, "z", Some(&f));
+        add(&conn, "y", Some(&f));
+        add(&conn, "b", None);
+        add(&conn, "a", None);
+        delete_folder(&conn, &f.id).unwrap();
+        assert_eq!(names(&conn, None), ["b", "a", "z", "y"]);
     }
 
     #[test]

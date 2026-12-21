@@ -7,6 +7,7 @@ const COMMANDS: &[&str] = &[
     "update_connection",
     "delete_connection",
     "duplicate_connection",
+    "move_connection",
     "list_folders",
     "create_folder",
     "update_folder",

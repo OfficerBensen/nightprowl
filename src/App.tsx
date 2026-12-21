@@ -17,6 +17,7 @@ import { SnippetsDialog } from "./components/SnippetsDialog";
 import { QuickConnect } from "./components/QuickConnect";
 import { fontSizeKey, stepFontSize } from "./lib/appearance";
 import { useBroadcast } from "./lib/broadcast";
+import { moveInList, type Place } from "./lib/connectionOrder";
 import { noteConnectionOpened } from "./lib/connectionSearch";
 import { SIDEBAR_MIN, clampSidebar, loadSidebarWidth, saveSidebarWidth, sidebarMax } from "./lib/sidebarWidth";
 import { errorMessage, ipc, type AppInfo, type AvailableUpdate, type Connection, type Folder, type SessionState } from "./lib/ipc";
@@ -140,6 +141,8 @@ export default function App() {
     })();
   }, []);
 
+  /** The last sidebar move being saved. */
+  const movesRef = useRef<Promise<void>>(Promise.resolve());
   const connectionsRef = useRef(connections);
   useEffect(() => {
     connectionsRef.current = connections;
@@ -301,6 +304,19 @@ export default function App() {
     setTabs((t) => [...t, { tabId, connection: c, state: "connecting" }]);
     setPages((p) => [...p, page]);
     setActivePage(page.id);
+  }
+
+  /** Moves a connection in the sidebar: shown at once, saved one after another so quick moves land in order. */
+  function moveConnection(id: string, to: Place) {
+    setConnections((list) => moveInList(list, id, to));
+    movesRef.current = movesRef.current.then(async () => {
+      try {
+        await ipc.moveConnection(id, to.folderId, to.beforeId);
+      } catch (e) {
+        await refresh();
+        setStatus({ text: `Could not move the connection: ${errorMessage(e)}`, error: true });
+      }
+    });
   }
 
   /** Closes a whole tab and every session in it. */
@@ -489,6 +505,7 @@ export default function App() {
         connections={connections}
         selection={selection}
         onConnect={connect}
+        onMove={moveConnection}
         onSelect={(s) => {
           if (!s) open({ kind: "empty" });
           else if (s.kind === "connection") open({ kind: "connection", id: s.id, folderId: null });
@@ -801,6 +818,7 @@ function Welcome({ onNewConnection }: { onNewConnection: () => void }) {
       </button>
       <ul className="tips">
         <li>Ctrl+K (Ctrl+Shift+K in a terminal) finds a saved connection by name, host or tag and opens it.</li>
+        <li>Drag a connection in the list to reorder it or put it in a folder; Ctrl+Shift+PageUp/PageDown moves the focused one.</li>
         <li>Open the same host as many times as you like; every tab is its own session. Drag tabs to reorder them.</li>
         <li>In a terminal, Ctrl+Shift+C copies the selection and Ctrl+Shift+V pastes. Ctrl+click opens a link.</li>
         <li>Split a terminal with Alt+Shift+Plus or Alt+Shift+Minus; Broadcast (Ctrl+Shift+B) types into several at once; Ctrl+Shift+S types a saved snippet.</li>

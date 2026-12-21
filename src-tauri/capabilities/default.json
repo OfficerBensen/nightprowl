@@ -12,6 +12,7 @@
     "allow-update-connection",
     "allow-delete-connection",
     "allow-duplicate-connection",
+    "allow-move-connection",
     "allow-list-folders",
     "allow-create-folder",
     "allow-update-folder",

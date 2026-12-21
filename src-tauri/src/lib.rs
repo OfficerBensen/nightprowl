@@ -97,6 +97,7 @@ pub fn run() {
             conn_cmd::update_connection,
             conn_cmd::delete_connection,
             conn_cmd::duplicate_connection,
+            conn_cmd::move_connection,
             conn_cmd::list_folders,
             conn_cmd::create_folder,
             conn_cmd::update_folder,

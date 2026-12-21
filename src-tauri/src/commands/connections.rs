@@ -122,7 +122,7 @@ fn copy_name(name: &str) -> String {
     format!("{base}{suffix}")
 }
 
-/// Copies a connection, including its stored secret.
+/// Copies a connection, including its stored secret. The copy goes right after the original.
 pub fn duplicate(db: &Db, secrets: &dyn SecretStore, id: &str) -> AppResult<Connection> {
     let (source, old_ref) = {
         let conn = db.lock()?;
@@ -134,7 +134,17 @@ pub fn duplicate(db: &Db, secrets: &dyn SecretStore, id: &str) -> AppResult<Conn
     };
     let mut input = ConnectionInput::from(&source);
     input.name = copy_name(&source.name);
-    create(db, secrets, input, secret)
+    let copy = create(db, secrets, input, secret)?;
+    // The copy exists by now; if it cannot be placed it just stays at the end of the folder.
+    let mut conn = db.lock()?;
+    let placed = conn.transaction().map_err(AppError::from).and_then(|tx| {
+        repo::move_connection_after(&tx, &copy.id, &source)?;
+        Ok(tx.commit()?)
+    });
+    if let Err(e) = placed {
+        tracing::warn!(id = %copy.id, error = %e, "could not place the copy after its original");
+    }
+    Ok(copy)
 }
 
 #[tauri::command]
@@ -169,6 +179,22 @@ pub async fn delete_connection(state: State<'_, AppState>, id: String) -> AppRes
 #[tauri::command]
 pub async fn duplicate_connection(state: State<'_, AppState>, id: String) -> AppResult<Connection> {
     duplicate(&state.db, state.secrets.as_ref(), &id)
+}
+
+/// Moves a connection into a folder (none: Ungrouped), before another connection there or
+/// to the end. Never touches its other fields or its secret.
+#[tauri::command]
+pub async fn move_connection(
+    state: State<'_, AppState>,
+    id: String,
+    folder_id: Option<String>,
+    before_id: Option<String>,
+) -> AppResult<()> {
+    let mut conn = state.db.lock()?;
+    let tx = conn.transaction()?;
+    repo::move_connection(&tx, &id, folder_id.as_deref(), before_id.as_deref())?;
+    tx.commit()?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -314,6 +340,15 @@ mod tests {
         assert_ne!(d.id, c.id);
         assert_eq!(d.name, "web-1 (copy)");
         assert_eq!(secret_of(&store, &d.id).as_deref(), Some("pw"));
+
+        // A second copy lands between the original and the first one.
+        let e = duplicate(&db, &store, &c.id).unwrap();
+        let ids: Vec<String> = repo::list_connections(&db.lock().unwrap())
+            .unwrap()
+            .into_iter()
+            .map(|x| x.id)
+            .collect();
+        assert_eq!(ids, [c.id.clone(), e.id, d.id.clone()]);
 
         delete(&db, &store, &c.id).unwrap();
         assert!(secret_of(&store, &c.id).is_none());

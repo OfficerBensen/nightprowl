@@ -13,6 +13,7 @@ Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript fron
 **Connections**
 - Saved connections with name, protocol, host, port, username, auth method, folder, tags, notes and a per-connection crypto profile
 - Folder tree with search; duplicate, edit and delete
+- Drag a connection to reorder it, put it in a folder or take it out to Ungrouped (Esc cancels), or press **Ctrl+Shift+PageUp/PageDown** on the focused one; the order is saved. Dragging is off while searching
 - Quick connect: **Ctrl+K** (**Ctrl+Shift+K** in a terminal) or **Quick connect** in the app bar finds a saved connection as you type and opens it; recently opened ones come first
 - **Home** (or the logo) goes back to the start page; open sessions stay in their tabs
 - Drag the connection list's right edge to resize it (double-click it to reset); the width is remembered

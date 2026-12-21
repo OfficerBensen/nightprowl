@@ -33,6 +33,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0010_jump_hosts.sql"),
     include_str!("../../migrations/0011_port_forwards.sql"),
     include_str!("../../migrations/0012_snippets.sql"),
+    include_str!("../../migrations/0013_connection_order.sql"),
 ];
 
 pub struct Db {
@@ -117,6 +118,45 @@ mod tests {
             .pragma_query_value(None, "foreign_keys", |r| r.get(0))
             .unwrap();
         assert_eq!(fk, 1);
+    }
+
+    #[test]
+    fn existing_connections_keep_their_alphabetical_order() {
+        let mut conn = SqliteConn::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        for sql in &MIGRATIONS[..12] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 12).unwrap();
+        conn.execute_batch(
+            "INSERT INTO folders (id, name, created_at) VALUES ('f', 'Prod', 0);
+             INSERT INTO connections (id, name, protocol, host, port, auth_method, folder_id, created_at, updated_at)
+             VALUES ('1', 'web', 'ssh', 'h', 22, 'agent', NULL, 0, 0),
+                    ('2', 'Db', 'ssh', 'h', 22, 'agent', NULL, 0, 0),
+                    ('3', 'api', 'ssh', 'h', 22, 'agent', NULL, 0, 0),
+                    ('4', 'API', 'ssh', 'h', 22, 'agent', NULL, 0, 0),
+                    ('5', 'zeta', 'ssh', 'h', 22, 'agent', 'f', 0, 0),
+                    ('6', 'Beta', 'ssh', 'h', 22, 'agent', 'f', 0, 0);",
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+        let places = |folder: Option<&str>| -> Vec<(String, i64)> {
+            conn.prepare(
+                "SELECT id, position FROM connections WHERE folder_id IS ?1 ORDER BY position",
+            )
+            .unwrap()
+            .query_map([folder], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+        };
+        let at = |id: &str, n: i64| (id.to_owned(), n);
+        assert_eq!(
+            places(None),
+            [at("3", 0), at("4", 1), at("2", 2), at("1", 3)]
+        );
+        assert_eq!(places(Some("f")), [at("6", 0), at("5", 1)]);
     }
 
     #[test]

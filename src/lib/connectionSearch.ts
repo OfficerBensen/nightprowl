@@ -28,13 +28,17 @@ function score(c: Connection, q: string): number {
   return 5;
 }
 
+/** Alphabetical, for lists that are not grouped by folder (the saved order counts within one folder). */
+export function byName(a: Connection, b: Connection): number {
+  return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+}
+
 /** Connections that match the query, best first; ties go to the most recently opened, then by name. With no query,
  * the recently opened ones come first, then the rest by name. */
 export function rankConnections(connections: Connection[], query: string, recent: string[]): Connection[] {
   const q = query.trim().toLowerCase();
   const recency = new Map(recent.map((id, i) => [id, i]));
   const rec = (c: Connection) => recency.get(c.id) ?? Number.MAX_SAFE_INTEGER;
-  const byName = (a: Connection, b: Connection) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
   if (!q) return [...connections].sort((a, b) => rec(a) - rec(b) || byName(a, b));
   return connections
     .filter((c) => matches(c, q))
