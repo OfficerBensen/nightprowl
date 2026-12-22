@@ -17,7 +17,7 @@ import { QuickConnect } from "./components/QuickConnect";
 import { fontSizeKey, stepFontSize } from "./lib/appearance";
 import { useBroadcast } from "./lib/broadcast";
 import { moveInList, type Place } from "./lib/connectionOrder";
-import { fullTarget, noteConnectionOpened, recentConnections, target } from "./lib/connectionSearch";
+import { fullTarget, noteConnectionOpened, recentConnections, target, type HostDraft } from "./lib/connectionSearch";
 import { SIDEBAR_MIN, clampSidebar, loadSidebarWidth, saveSidebarWidth, sidebarMax } from "./lib/sidebarWidth";
 import { errorMessage, ipc, type AppInfo, type AvailableUpdate, type Connection, type Folder, type SessionState } from "./lib/ipc";
 import {
@@ -36,7 +36,7 @@ import { CloseIcon, SearchIcon } from "./components/icons";
 
 type Pane =
   | { kind: "empty" }
-  | { kind: "connection"; id: string | null; folderId: string | null }
+  | { kind: "connection"; id: string | null; folderId: string | null; draft?: HostDraft }
   | { kind: "folder"; id: string | null; parentId: string | null };
 
 /** One session: a pane of a tab. */
@@ -546,6 +546,10 @@ export default function App() {
             closeQuick(false);
             open({ kind: "connection", id: c.id, folderId: null });
           }}
+          onAdd={(draft) => {
+            closeQuick(false);
+            open({ kind: "connection", id: null, folderId: null, draft });
+          }}
           onClose={() => closeQuick(true)}
         />
       )}
@@ -751,6 +755,7 @@ export default function App() {
               folders={folders}
               connections={connections}
               defaultFolderId={pane.folderId}
+              draft={pane.draft}
               onSaved={async (c) => {
                 await refresh();
                 open({ kind: "connection", id: c.id, folderId: null });

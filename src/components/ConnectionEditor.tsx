@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
-import { byName } from "../lib/connectionSearch";
+import { byName, type HostDraft } from "../lib/connectionSearch";
 import { useModalFocus } from "../lib/modalFocus";
 import {
   AUTH_METHODS,
@@ -30,6 +30,8 @@ interface Props {
   /** Every saved connection, to choose a jump host from. */
   connections: Connection[];
   defaultFolderId: string | null;
+  /** A new connection's address, typed in Quick connect. */
+  draft?: HostDraft;
   onSaved: (c: Connection) => void | Promise<void>;
   onDeleted: () => void;
   onDuplicated: (c: Connection) => void;
@@ -57,15 +59,15 @@ const VNC_SECURITY_LABELS: Partial<Record<CryptoProfile, string>> = {
   legacy: "Allow unencrypted (insecure)",
 };
 
-function toInput(c: Connection | null, folderId: string | null): ConnectionInput {
+function toInput(c: Connection | null, folderId: string | null, draft?: HostDraft): ConnectionInput {
   if (!c) {
     return {
-      name: "",
-      protocol: "ssh",
-      host: "",
-      port: 22,
-      username: "",
-      authMethod: "password",
+      name: draft?.host ?? "",
+      protocol: draft?.protocol ?? "ssh",
+      host: draft?.host ?? "",
+      port: draft?.port ?? 22,
+      username: draft?.username ?? "",
+      authMethod: AUTH_METHODS[draft?.protocol ?? "ssh"][0] ?? "password",
       keyPath: null,
       folderId,
       tags: [],
@@ -156,7 +158,7 @@ function isDirty(
 
 export function ConnectionEditor(props: Props) {
   const { connection, folders, connections } = props;
-  const [form, setForm] = useState<ConnectionInput>(() => toInput(connection, props.defaultFolderId));
+  const [form, setForm] = useState<ConnectionInput>(() => toInput(connection, props.defaultFolderId, props.draft));
   const [tagText, setTagText] = useState(() => (connection?.tags ?? []).join(", "));
   // The secret lives here only until the form is submitted; it is then cleared.
   const [secret, setSecret] = useState("");
@@ -300,7 +302,13 @@ export function ConnectionEditor(props: Props) {
       <div className="grid">
         <label className="span-2">
           Name
-          <input required maxLength={200} value={form.name} onChange={(e) => set("name", e.target.value)} />
+          <input
+            required
+            maxLength={200}
+            value={form.name}
+            onChange={(e) => set("name", e.target.value)}
+            autoFocus={props.draft !== undefined}
+          />
         </label>
 
         <label>

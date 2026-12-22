@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useModalFocus } from "../lib/modalFocus";
-import { rankConnections, recentConnections, target } from "../lib/connectionSearch";
+import { rankConnections, recentConnections, target, unsavedHost, type HostDraft } from "../lib/connectionSearch";
 import type { Connection, Folder } from "../lib/ipc";
 import { folderOptions } from "./folders";
+import { PlusIcon } from "./icons";
 
 interface Props {
   connections: Connection[];
@@ -11,11 +12,13 @@ interface Props {
   onConnect: (c: Connection) => void;
   /** Opens it in the editor instead (and closes the box). */
   onEdit: (c: Connection) => void;
+  /** Starts a new connection for a typed address that is not saved (and closes the box). */
+  onAdd: (draft: HostDraft) => void;
   onClose: () => void;
 }
 
-/** Ctrl+K: search saved connections and open one. Enter connects, Shift+Enter edits, Esc closes. */
-export function QuickConnect({ connections, folders, onConnect, onEdit, onClose }: Props) {
+/** Ctrl+K: search saved connections and open one, or add the typed host when it is not saved. Enter connects, Shift+Enter edits, Esc closes. */
+export function QuickConnect({ connections, folders, onConnect, onEdit, onAdd, onClose }: Props) {
   // App puts focus back itself when quick connect closes.
   const trap = useModalFocus(false);
   const [query, setQuery] = useState("");
@@ -23,7 +26,11 @@ export function QuickConnect({ connections, folders, onConnect, onEdit, onClose 
   const [recent] = useState(recentConnections);
   const listRef = useRef<HTMLUListElement>(null);
   const shown = useMemo(() => rankConnections(connections, query, recent), [connections, query, recent]);
-  const current = Math.min(index, Math.max(shown.length - 1, 0));
+  /** Offered as the last row, so Enter still opens the best match when there is one. */
+  const draft = useMemo(() => unsavedHost(connections, query), [connections, query]);
+  const count = shown.length + (draft ? 1 : 0);
+  const current = Math.min(index, Math.max(count - 1, 0));
+  const addSelected = draft !== null && current === shown.length;
   const folderLabels = useMemo(() => new Map(folderOptions(folders).map((o) => [o.folder.id, o.label])), [folders]);
   const recentSet = useMemo(() => new Set(recent), [recent]);
 
@@ -44,20 +51,21 @@ export function QuickConnect({ connections, folders, onConnect, onEdit, onClose 
       onClose();
     } else if (e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey)) {
       e.preventDefault();
-      setIndex(shown.length ? (current + 1) % shown.length : 0);
+      setIndex(count ? (current + 1) % count : 0);
     } else if (e.key === "ArrowUp" || (e.key === "Tab" && e.shiftKey)) {
       e.preventDefault();
-      setIndex(shown.length ? (current - 1 + shown.length) % shown.length : 0);
+      setIndex(count ? (current - 1 + count) % count : 0);
     } else if (e.key === "PageDown" || e.key === "PageUp") {
       e.preventDefault();
-      setIndex(Math.max(0, Math.min(shown.length - 1, current + (e.key === "PageDown" ? 8 : -8))));
+      setIndex(Math.max(0, Math.min(count - 1, current + (e.key === "PageDown" ? 8 : -8))));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      choose(shown[current], e.shiftKey);
+      if (addSelected) onAdd(draft);
+      else choose(shown[current], e.shiftKey);
     }
   }
 
-  const activeId = shown[current] ? `quick-${shown[current].id}` : undefined;
+  const activeId = addSelected ? "quick-add" : shown[current] ? `quick-${shown[current].id}` : undefined;
 
   return (
     <div
@@ -70,8 +78,8 @@ export function QuickConnect({ connections, folders, onConnect, onEdit, onClose 
         <input
           type="search"
           className="quick-input"
-          placeholder="Connect to… (name, host, user, tag)"
-          aria-label="Search saved connections"
+          placeholder="Name, host or IP address"
+          aria-label="Search saved connections, or type a new host"
           role="combobox"
           aria-expanded="true"
           aria-controls="quick-list"
@@ -85,7 +93,7 @@ export function QuickConnect({ connections, folders, onConnect, onEdit, onClose 
           spellCheck={false}
         />
         <ul id="quick-list" className="quick-list" role="listbox" aria-label="Connections" ref={listRef}>
-          {shown.length === 0 ? (
+          {count === 0 ? (
             <li className="muted quick-empty">{connections.length ? "No connection matches." : "No saved connections yet."}</li>
           ) : (
             shown.map((c, i) => {
@@ -109,9 +117,33 @@ export function QuickConnect({ connections, folders, onConnect, onEdit, onClose 
               );
             })
           )}
+          {draft && (
+            <li
+              id="quick-add"
+              role="option"
+              aria-selected={addSelected}
+              className={`quick-item ${addSelected ? "selected" : ""}`}
+              onMouseMove={() => !addSelected && setIndex(shown.length)}
+              onClick={() => onAdd(draft)}
+            >
+              <span className="quick-add-icon">
+                <PlusIcon />
+              </span>
+              <span className="quick-add-text">Add {query.trim()} as a new connection</span>
+            </li>
+          )}
         </ul>
         <p className="hint quick-foot">
-          <kbd>Enter</kbd> connect · <kbd>Shift+Enter</kbd> edit · <kbd>↑</kbd> <kbd>↓</kbd> choose · <kbd>Esc</kbd> close
+          {addSelected ? (
+            <>
+              <kbd>Enter</kbd> add
+            </>
+          ) : (
+            <>
+              <kbd>Enter</kbd> connect · <kbd>Shift+Enter</kbd> edit
+            </>
+          )}{" "}
+          · <kbd>↑</kbd> <kbd>↓</kbd> choose · <kbd>Esc</kbd> close
         </p>
       </div>
     </div>

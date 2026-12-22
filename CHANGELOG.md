@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - The start page has a **Quick connect** button and lists your recent connections; click one to open it.
+- Quick connect can add a host: type a host name or IP address that is not saved, also as `user@host:port`, and choose **Add … as a new connection**. The editor opens with the address filled in.
 - **Settings** (the gear in the app bar), with **Known hosts** and **Smart cards**.
 
 ### Changed

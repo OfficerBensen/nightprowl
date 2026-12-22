@@ -465,6 +465,8 @@ body.resizing-column, body.resizing-column * { cursor: row-resize !important; us
 .quick-folder, .quick-recent { color: var(--muted); font-size: var(--text-small); white-space: nowrap; flex-shrink: 0; }
 .quick-recent { color: var(--accent-text); }
 .quick-empty { padding: 10px; }
+.quick-add-icon { min-width: 32px; display: grid; place-items: center; flex-shrink: 0; color: var(--accent-text); }
+.quick-add-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quick-foot { margin: 0; padding: 0 4px; }
 .quick-foot kbd { font-family: var(--mono); font-size: var(--text-tag); padding: 0 4px; border: 1px solid var(--border); border-radius: 4px; }
 .snippets-body { display: grid; grid-template-columns: minmax(220px, 300px) 1fr; gap: 16px; min-height: 0; flex: 1; }
