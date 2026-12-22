@@ -132,7 +132,7 @@ button > .icon:only-child { margin-inline: auto; }
 }
 .side-actions { display: flex; gap: 6px; align-items: center; padding: 12px 12px 10px; }
 .side-actions .search { flex: 1; min-width: 0; }
-.side-actions .new-folder { padding: 4px; display: grid; place-items: center; }
+.side-actions .new-folder { width: 34px; height: 32px; padding: 0; display: grid; place-items: center; flex-shrink: 0; }
 .side-actions .add { width: 34px; height: 32px; padding: 0; flex-shrink: 0; }
 /* Import and Export, sharing the row under the search box. */
 .side-files { display: flex; gap: 6px; padding: 0 12px 10px; }

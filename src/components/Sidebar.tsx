@@ -53,7 +53,7 @@ function profileBadge(c: Connection): ReactNode {
 
 function FolderIcon() {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+    <svg width="1.6em" height="1.6em" viewBox="0 0 16 16" aria-hidden="true">
       <path
         d="M1.5 4.5v8a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-6a1 1 0 0 0-1-1H8L6.5 3.5h-4a1 1 0 0 0-1 1Z M8 7.5v4 M6 9.5h4"
         fill="none"
@@ -280,7 +280,7 @@ export function Sidebar(props: Props) {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <button type="button" className="icon-btn new-folder" aria-label="New folder" title="New folder" onClick={props.onNewFolder}>
+        <button type="button" className="new-folder" aria-label="New folder" title="New folder" onClick={props.onNewFolder}>
           <FolderIcon />
         </button>
         <button type="button" className="primary add" aria-label="New connection" title="New connection" onClick={props.onNewConnection}>

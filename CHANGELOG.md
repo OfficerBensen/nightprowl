@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - **Import** and **Export** moved from the app bar to the connection list, right below the search box. **Known hosts** and **Smart cards** moved from the app bar into Settings.
+- The **New folder** button beside the search box is larger and has a border, so it is easier to find.
 
 ## [0.5.0] - 2026-12-21
 
