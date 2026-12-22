@@ -6,7 +6,7 @@
 
 A cross-platform desktop remote-connection manager (Windows, Linux, macOS) built with Tauri 2 and Rust.
 
-It saves connections, opens many sessions at once in tabs, and supports SSH, SFTP file transfer, RDP, VNC, Telnet, serial ports and WSL shells (Windows).
+It saves connections, opens many sessions at once in tabs, and supports SSH, SFTP file transfer, RDP, VNC, Telnet, serial ports, WSL shells (Windows) and local shells (PowerShell and others).
 
 Single user, local only. No cloud sync, no telemetry.
 
@@ -30,7 +30,7 @@ Single user, local only. No cloud sync, no telemetry.
 
 \- RDP: IronRDP. VNC: our own RFB client in vnc/ (no crate offered VeNCrypt with our certificate policy); flate2 for ZRLE, des for VNC auth
 
-\- Serial: serial2-tokio (no libudev, unlike serialport). WSL: portable-pty (Windows only, for ConPTY, whose API needs unsafe code). Telnet: our own client in telnet/
+\- Serial: serial2-tokio (no libudev, unlike serialport). WSL and local shells: portable-pty (ConPTY on Windows, a pseudoterminal on Unix; both APIs need unsafe code). Telnet: our own client in telnet/
 
 \- Smart cards: cryptoki (PKCS#11) for SSH keys on CAC/PIV cards; pcsc + ironrdp-rdpdr for RDP smart-card redirection
 
@@ -52,7 +52,7 @@ Single user, local only. No cloud sync, no telemetry.
 
 \- Smart cards: SSH login with the card's PIV Authentication key; RDP smart-card redirection so the remote Windows session sees the local reader
 
-\- Telnet (unencrypted, with a warning; optional SSH tunnel), serial ports and WSL shells in the same terminal tabs
+\- Telnet (unencrypted, with a warning; optional SSH tunnel), serial ports, WSL shells and local shells in the same terminal tabs
 
 \- SSH X11 forwarding, per connection and off by default (ssh/x11.rs): OpenSSH-style fake cookie, swapped for the real Xauthority cookie on the local side; turned off on import. Windows builds bundle VcXsrv (ssh/xserver.rs, fetched by scripts/fetch-vcxsrv.ps1 into src-tauri/vendor/), started on first use when DISPLAY is unset with a random -auth cookie, never -ac
 
@@ -119,12 +119,13 @@ Show the negotiated algorithms in the session tab's info panel.
 
 \- All Tauri commands return Result<T, AppError> with a serializable error type; no unwrap/expect outside tests.
 
-\- Modules: db/, secrets/, ssh/, sftp/, session/, rdp/, vnc/, telnet/, smartcard/, commands/; net.rs, serial.rs, wsl.rs.
+\- Modules: db/, secrets/, ssh/, sftp/, session/, rdp/, vnc/, telnet/, smartcard/, commands/; net.rs, serial.rs, console.rs, wsl.rs, local_shell.rs.
 - Smart cards (smartcard/): the PKCS#11 module path is an app setting (db/settings.rs, app_settings table), set only from Settings > Smart cards and never imported, because loading a module runs its code; empty means auto-detect OpenSC/ActivClient. The PIN is used once for C_Login and zeroized; the logged-in PKCS#11 session is the "card session". A watcher thread closes it when the card is removed, and lock_smart_cards (the app lock) logs out of all cards.
 - Telnet, serial and WSL (telnet/, serial.rs, wsl.rs; Control::Terminal in session/mod.rs, open_terminal_session): the same events, input and resize commands as SSH, auth method `none`, no stored secret; sign-in happens in the terminal. `host` holds the serial port or the distribution (empty: the default one) and `port` is 0 for those two; db/models.rs checks both strictly (COMn or /dev/...; letters, digits, dot, dash, underscore), because they become a device path and wsl.exe arguments. Never add a saved command to run.
 - Telnet (telnet/protocol.rs has no I/O): never starts a negotiation, answers only changes, refuses unknown options. The server not echoing means local echo, and line editing here until it suppresses go-ahead; the line buffer is zeroized. jump_host_id is its SSH tunnel, opened like VNC's (net::open_stream is shared). Always a "Not encrypted" badge unless tunnelled to loopback; `badge-plain` keeps it visible in narrow panes.
 - Serial: writes and breaks are queued beside reading, since flow control can hold them back. An unplugged adapter is `connection_lost`; a port that cannot be opened is `port_unavailable`, which reconnecting retries like `network`. A port opens only once, so no split panes.
-- WSL: wsl.exe by its full System32 path in a ConPTY. ConPTY asks for the cursor position before it shows anything, so `connected` is sent before the first output and xterm.js answers; tests must answer themselves. Exit codes above 255 are wsl.exe's own failure. Offered in the editor only on Windows.
+- WSL: wsl.exe by its full System32 path in a ConPTY (console.rs). ConPTY asks for the cursor position before it shows anything, so `connected` is sent before the first output and xterm.js answers; tests must answer themselves. Exit codes above 255 are wsl.exe's own failure. Offered in the editor only on Windows.
+- Local shells (protocol `shell`, local_shell.rs; console.rs runs the program and is shared with WSL): `host` holds only a kind (LocalShell: default, powershell, pwsh, cmd), never a path or command, so an import cannot choose a program; one that does not exist here fails with `unsupported`. PowerShell 7 is looked for in its installers' fixed places, never in PATH. Unix: a login shell (apps started from the desktop lack the user's PATH), and an AppImage's own variables are taken out of its environment. On Unix, dropping portable-pty's writer types a newline and Ctrl+D, which would run a half-typed command, so closing hangs up the shell (SIGHUP) first and lets go of the input only once it has ended.
 - Shared clipboard (clipboard.rs, arboard; rdp/clipboard.rs over CLIPRDR; ServerCutText/ClientCutText in vnc/): text only, per connection (shared_clipboard, off by default, turned off on import). The backend reads and writes the OS clipboard itself; clipboard text never reaches the frontend or the logs, and copies it keeps are zeroized. Remote to local whenever the server announces a copy; local to remote only when the desktop gets focus (desktop_clipboard_sync).
 - Automatic reconnect (src/lib/reconnect.ts): a connected session whose network goes away fails with error kind `connection_lost` (ssh/client.rs SessionError::after_connect / connection_lost): SSH when the channel vanishes without a close or exit status, or a write fails; RDP/VNC on a network error once active, or VNC when its SSH tunnel died. Only that kind starts the countdown (5, 10, 20, 30, 30 s); a `network` failure while reconnecting retries, anything else stops. Tabs only, not pop-out windows; no secret is kept for it.
 - Terminal extras: split panes (src/lib/layout.ts): App keeps sessions in one flat list and tabs as pages holding a layout tree; panes are placed with absolute CSS from that tree so splitting or closing a pane never remounts another's TerminalTab. Splits open another session of the same connection. Broadcast (src/lib/broadcast.ts): an in-memory group of terminal ids; a connected member's typing goes to every member's own send, never logged or saved. Snippets (db/snippets.rs, migration 0012, src/lib/snippets.ts): plain text in SQLite, typed through term.paste so they follow broadcast; not exported, never logged.

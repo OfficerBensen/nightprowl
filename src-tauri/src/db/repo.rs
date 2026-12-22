@@ -605,7 +605,10 @@ mod tests {
         assert_eq!((c.host.as_str(), c.serial), ("", SerialSettings::default()));
         let telnet = terminal_input(Protocol::Telnet, "sw1", 23);
         insert_connection(&conn, &new_id(), telnet, None).unwrap();
-        assert_eq!(list_connections(&conn).unwrap().len(), 2);
+        let shell = terminal_input(Protocol::Shell, "pwsh", 0);
+        let c = insert_connection(&conn, &new_id(), shell, None).unwrap();
+        assert_eq!((c.protocol, c.host.as_str()), (Protocol::Shell, "pwsh"));
+        assert_eq!(list_connections(&conn).unwrap().len(), 3);
     }
 
     fn named(conn: &SqliteConn, name: &str, jump: Option<&str>) -> AppResult<Connection> {

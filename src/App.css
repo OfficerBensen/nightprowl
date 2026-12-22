@@ -197,6 +197,7 @@ body.dragging-row, body.dragging-row * { cursor: grabbing !important; user-selec
 .proto-telnet { background: var(--warn-tag-bg); color: var(--warn); }
 .proto-serial { background: var(--violet-bg); color: var(--violet); }
 .proto-wsl { background: var(--ok-bg); color: var(--ok); }
+.proto-shell { background: var(--info-bg); color: var(--info); }
 
 /* App bar */
 .toolbar {

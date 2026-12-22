@@ -35,6 +35,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0012_snippets.sql"),
     include_str!("../../migrations/0013_connection_order.sql"),
     include_str!("../../migrations/0014_telnet_serial_wsl.sql"),
+    include_str!("../../migrations/0015_local_shell.sql"),
 ];
 
 pub struct Db {
@@ -236,6 +237,41 @@ mod tests {
         for table in ["connection_tags", "port_forwards", "window_geometry"] {
             assert_eq!(count(&conn, table), 0, "{table}");
         }
+    }
+
+    #[test]
+    fn local_shell_migration_keeps_serial_settings() {
+        let mut conn = SqliteConn::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..14] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 14).unwrap();
+        conn.execute_batch(
+            "INSERT INTO connections (id, name, protocol, host, port, auth_method, position, created_at, updated_at,
+                 serial_baud_rate, serial_data_bits, serial_parity, serial_stop_bits, serial_flow_control)
+             VALUES ('s', 'console', 'serial', 'COM3', 0, 'none', 5, 1, 2, 115200, 7, 'even', 2, 'rtscts');",
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+        let row: (i64, i64, i64, String, i64, String) = conn
+            .query_row(
+                "SELECT position, serial_baud_rate, serial_data_bits, serial_parity,
+                        serial_stop_bits, serial_flow_control FROM connections WHERE id = 's'",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(row, (5, 115_200, 7, "even".into(), 2, "rtscts".into()));
     }
 
     #[test]

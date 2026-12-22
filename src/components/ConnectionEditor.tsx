@@ -13,6 +13,7 @@ import {
   type CryptoProfile,
   type DesktopScaling,
   type Folder,
+  type LocalShell,
   type Protocol,
   isLoopback,
   type SecretUpdate,
@@ -20,6 +21,7 @@ import {
 } from "../lib/ipc";
 import { ConfirmButton } from "./ConfirmButton";
 import { folderOptions } from "./folders";
+import { LocalShellSelect } from "./LocalShellSelect";
 import { LocalTargetInput } from "./LocalTargetInput";
 import { PortForwardsEditor } from "./PortForwardsEditor";
 
@@ -106,11 +108,14 @@ function toInput(c: Connection | null, folderId: string | null, draft?: HostDraf
 
 const isSsh = (p: Protocol) => p === "ssh" || p === "sftp";
 
-/** What the host field holds: a network address, a serial port or a WSL distribution. */
-const targetKind = (p: Protocol) => (p === "serial" || p === "wsl" ? p : "network");
+/** What the host field holds: a network address, a serial port, a WSL distribution or a local shell. */
+const targetKind = (p: Protocol) => (p === "serial" || p === "wsl" || p === "shell" ? p : "network");
 
 /** WSL exists only on Windows; elsewhere it is offered only for a connection that already uses it. */
 const ON_WINDOWS = navigator.userAgent.includes("Windows");
+
+/** The shell a new local shell connection starts with; every computer has it. */
+const FIRST_SHELL: LocalShell = ON_WINDOWS ? "powershell" : "default";
 
 const BAUD_RATES = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
 
@@ -186,7 +191,7 @@ export function ConnectionEditor(props: Props) {
     setForm((f) => ({
       ...f,
       protocol,
-      host: targetKind(protocol) === targetKind(f.protocol) ? f.host : "",
+      host: targetKind(protocol) === targetKind(f.protocol) ? f.host : protocol === "shell" ? FIRST_SHELL : "",
       port:
         targetKind(protocol) !== "network" || f.port === DEFAULT_PORTS[f.protocol] ? DEFAULT_PORTS[protocol] : f.port,
       authMethod: AUTH_METHODS[protocol].includes(f.authMethod) ? f.authMethod : (AUTH_METHODS[protocol][0] ?? "password"),
@@ -321,6 +326,7 @@ export function ConnectionEditor(props: Props) {
             <option value="telnet">Telnet</option>
             <option value="serial">Serial port</option>
             {(ON_WINDOWS || form.protocol === "wsl") && <option value="wsl">WSL</option>}
+            <option value="shell">Local shell</option>
           </select>
         </label>
 
@@ -336,7 +342,9 @@ export function ConnectionEditor(props: Props) {
           </select>
         </label>
 
-        {form.protocol === "serial" || form.protocol === "wsl" ? (
+        {form.protocol === "shell" ? (
+          <LocalShellSelect value={form.host as LocalShell} onChange={(v) => set("host", v)} />
+        ) : form.protocol === "serial" || form.protocol === "wsl" ? (
           <LocalTargetInput
             key={form.protocol}
             protocol={form.protocol}
@@ -370,7 +378,7 @@ export function ConnectionEditor(props: Props) {
           </>
         )}
 
-        {form.protocol !== "telnet" && form.protocol !== "serial" && (
+        {form.protocol !== "telnet" && form.protocol !== "serial" && form.protocol !== "shell" && (
           <label>
             {form.protocol === "wsl" ? "Linux user" : "Username"}
             <input

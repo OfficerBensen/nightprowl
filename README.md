@@ -1,6 +1,6 @@
 # Nightprowl
 
-A desktop remote-connection manager for Windows, Linux and macOS. Save your connections, open many sessions at once in tabs, and work over SSH, SFTP, RDP, VNC, Telnet, serial ports and WSL from one window.
+A desktop remote-connection manager for Windows, Linux and macOS. Save your connections, open many sessions at once in tabs, and work over SSH, SFTP, RDP, VNC, Telnet, serial ports, WSL and local shells such as PowerShell from one window.
 
 Nightprowl is single-user and local only: no account, no cloud sync, no telemetry. Apart from the servers you connect to, it contacts only GitHub, and only to check for updates: when you ask, or at startup if you turn that on. Passwords and passphrases live in your operating system's keyring, never in the app's database.
 
@@ -49,11 +49,12 @@ Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript fron
 - VeNCrypt with X.509 by default; Raw, CopyRect, RRE, Hextile and ZRLE encodings; server-side resizing
 - Unencrypted VNC only when you turn on "Allow unencrypted" for that connection, with a "Not encrypted" badge on the tab
 
-**Telnet, serial ports and WSL**
+**Telnet, serial ports, WSL and local shells**
 - Telnet with window size, terminal type and local line editing for servers that do not echo. It is not encrypted: the editor warns, the tab shows a "Not encrypted" badge, and an SSH tunnel through a saved SSH connection is one choice away
 - Serial ports (console cables, USB adapters): speed, data bits, parity, stop bits and flow control per connection
 - **Break** in the terminal's bar sends a break on Telnet and serial sessions
 - WSL (Windows only): a shell of any installed distribution, optionally as a chosen Linux user
+- Local shells: Windows PowerShell, PowerShell 7 or Command Prompt on Windows; your default shell or PowerShell 7 on macOS and Linux. They run with the same rights as Nightprowl
 - Same terminal as SSH: tabs, split panes (not for a serial port, which can be open only once), Broadcast, snippets and automatic reconnect
 
 **Settings** (the gear in the app bar)

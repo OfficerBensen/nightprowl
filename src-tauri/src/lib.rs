@@ -3,9 +3,11 @@
 
 mod clipboard;
 mod commands;
+mod console;
 mod db;
 mod error;
 mod github;
+mod local_shell;
 mod net;
 mod rdp;
 mod secrets;
@@ -113,6 +115,7 @@ pub fn run() {
             session_cmd::session_break,
             session_cmd::list_serial_ports,
             session_cmd::list_wsl_distributions,
+            session_cmd::list_local_shells,
             session_cmd::open_rdp_session,
             session_cmd::rdp_input,
             session_cmd::rdp_resize,

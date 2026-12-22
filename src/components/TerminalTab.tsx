@@ -55,7 +55,7 @@ const STATE_TEXT: Record<SessionState, string> = {
   error: "Error",
 };
 
-/** One terminal: SSH, with an optional SFTP files panel beside it, or Telnet, serial or WSL. Keeps its xterm instance while hidden so the
+/** One terminal: SSH, with an optional SFTP files panel beside it, or Telnet, serial, WSL or a local shell. Keeps its xterm instance while hidden so the
  * scrollback survives tab switches. */
 export function TerminalTab({ tabId, connection, active, focused, inSplit, onState, onClose, onSplit }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);

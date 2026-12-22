@@ -38,7 +38,9 @@ export interface IssueReport {
 /** The project's own GitHub pages; the backend builds the address. */
 export type ProjectPage = { page: "new_issue" } | { page: "releases" } | { page: "release"; version: string };
 
-export type Protocol = "ssh" | "sftp" | "rdp" | "vnc" | "telnet" | "serial" | "wsl";
+export type Protocol = "ssh" | "sftp" | "rdp" | "vnc" | "telnet" | "serial" | "wsl" | "shell";
+/** Mirrors `db::models::LocalShell`: which shell a "shell" connection opens, saved in its `host`. */
+export type LocalShell = "default" | "powershell" | "pwsh" | "cmd";
 export type AuthMethod = "none" | "password" | "key" | "agent" | "smartcard";
 export type CryptoProfile = "modern" | "fips" | "legacy";
 
@@ -59,9 +61,9 @@ export interface Connection {
   id: string;
   name: string;
   protocol: Protocol;
-  /** Serial: the port's name. WSL: the distribution, empty for the default one. */
+  /** Serial: the port's name. WSL: the distribution, empty for the default one. Shell: a `LocalShell`. */
   host: string;
-  /** 0 for serial and WSL. */
+  /** 0 for serial, WSL and local shells. */
   port: number;
   username: string;
   authMethod: AuthMethod;
@@ -186,6 +188,7 @@ export const DEFAULT_PORTS: Record<Protocol, number> = {
   telnet: 23,
   serial: 0,
   wsl: 0,
+  shell: 0,
 };
 
 /** Same rules as `AuthMethod::allowed_for` in src-tauri/src/db/models.rs. */
@@ -198,6 +201,14 @@ export const AUTH_METHODS: Record<Protocol, AuthMethod[]> = {
   telnet: ["none"],
   serial: ["none"],
   wsl: ["none"],
+  shell: ["none"],
+};
+
+export const SHELL_LABELS: Record<LocalShell, string> = {
+  default: "Default shell",
+  powershell: "Windows PowerShell",
+  pwsh: "PowerShell 7",
+  cmd: "Command Prompt",
 };
 
 /** Mirrors `ssh::client::NegotiatedAlgorithms`. */
@@ -480,7 +491,7 @@ export const ipc = {
   /** Starts a session; subscribe with `listenSession(sessionId, …)` first. */
   openSshSession: (sessionId: string, connectionId: string, cols: number, rows: number, secret: string | null) =>
     invoke<null>("open_ssh_session", { sessionId, connectionId, cols, rows, secret }),
-  /** Starts a Telnet, serial or WSL session; subscribe with `listenSession(sessionId, …)` first. */
+  /** Starts a Telnet, serial, WSL or local shell session; subscribe with `listenSession(sessionId, …)` first. */
   openTerminalSession: (sessionId: string, connectionId: string, cols: number, rows: number) =>
     invoke<null>("open_terminal_session", { sessionId, connectionId, cols, rows }),
   /** Sends a break on a Telnet or serial session. */
@@ -489,6 +500,8 @@ export const ipc = {
   listSerialPorts: () => invoke<string[]>("list_serial_ports"),
   /** The installed WSL distributions (none elsewhere than on Windows). */
   listWslDistributions: () => invoke<string[]>("list_wsl_distributions"),
+  /** The local shells this computer has. */
+  listLocalShells: () => invoke<LocalShell[]>("list_local_shells"),
   /** Starts an RDP session; subscribe with `listenSession(sessionId, …)` first. Frames arrive on
    * `frames` as binary messages (see src-tauri/src/rdp/frames.rs). `username`, typed at the
    * prompt, replaces the saved one for this session. */

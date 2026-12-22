@@ -1,5 +1,5 @@
 //! WSL sessions: a shell of a Linux distribution on this computer (Windows only). wsl.exe
-//! runs in a Windows pseudoconsole, so full-screen programs, colours and resizing work.
+//! runs in a Windows pseudoconsole (console.rs).
 //!
 //! wsl.exe is started by its full path, and its arguments (the distribution and user) were
 //! limited to safe characters when the connection was saved (db/models.rs). There is no way
@@ -38,23 +38,20 @@ pub(crate) async fn run(
 
 #[cfg(windows)]
 mod windows {
-    use std::io::{Read, Write};
     use std::path::PathBuf;
     use std::sync::Arc;
     use std::time::Duration;
 
-    use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
-    use tokio::sync::{mpsc, oneshot};
+    use portable_pty::CommandBuilder;
+    use tokio::sync::mpsc;
 
+    use crate::console::{self, Ended};
     use crate::db::models::Connection;
-    use crate::session::utf8::Utf8Decoder;
     use crate::session::{Emitter, OpenParams, SessionCmd, SessionStatus};
     use crate::ssh::client::SessionError;
 
     /// How long listing the distributions may take (the WSL service may have to start).
     const LIST_TIMEOUT: Duration = Duration::from_secs(10);
-    /// How long the shell gets to end, and its last output to arrive, when a session closes.
-    const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 
     fn wsl_exe() -> PathBuf {
         let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
@@ -113,92 +110,6 @@ mod windows {
         args
     }
 
-    fn size(cols: u32, rows: u32) -> PtySize {
-        let cells = |n: u32| u16::try_from(n).unwrap_or(1000);
-        PtySize {
-            rows: cells(rows),
-            cols: cells(cols),
-            pixel_width: 0,
-            pixel_height: 0,
-        }
-    }
-
-    struct Shell {
-        console: Box<dyn MasterPty + Send>,
-        killer: Box<dyn ChildKiller + Send + Sync>,
-        output: mpsc::Receiver<Vec<u8>>,
-        input: mpsc::UnboundedSender<Vec<u8>>,
-        exit: oneshot::Receiver<Option<u32>>,
-    }
-
-    /// Starts wsl.exe and the threads that wait on it: console pipes and processes only
-    /// have blocking calls here.
-    fn start(conn: &Connection, cols: u32, rows: u32) -> Result<Shell, String> {
-        let pair = native_pty_system()
-            .openpty(size(cols, rows))
-            .map_err(|e| format!("could not create a console: {e}"))?;
-        let mut cmd = CommandBuilder::new(wsl_exe());
-        cmd.args(arguments(conn));
-        let mut child = pair.slave.spawn_command(cmd).map_err(|e| {
-            format!("could not start wsl.exe; is WSL installed? (wsl --install): {e}")
-        })?;
-        drop(pair.slave);
-        let killer = child.clone_killer();
-        let mut reader = pair
-            .master
-            .try_clone_reader()
-            .map_err(|e| format!("could not read from the console: {e}"))?;
-        let mut writer = pair
-            .master
-            .take_writer()
-            .map_err(|e| format!("could not write to the console: {e}"))?;
-
-        let (out_tx, output) = mpsc::channel::<Vec<u8>>(64);
-        let (input, mut in_rx) = mpsc::unbounded_channel::<Vec<u8>>();
-        let (exit_tx, exit) = oneshot::channel();
-        let spawn = |name: &str, f: Box<dyn FnOnce() + Send>| {
-            std::thread::Builder::new()
-                .name(name.to_owned())
-                .spawn(f)
-                .map(|_| ())
-                .map_err(|e| format!("could not start a thread: {e}"))
-        };
-        spawn(
-            "wsl-output",
-            Box::new(move || {
-                let mut buf = [0; 16 * 1024];
-                // Reads to the end even when nobody listens any more: older Windows
-                // versions wait for that when the console is closed.
-                while let Ok(n @ 1..) = reader.read(&mut buf) {
-                    let _ = out_tx.blocking_send(buf.get(..n).unwrap_or_default().to_vec());
-                }
-            }),
-        )?;
-        spawn(
-            "wsl-input",
-            Box::new(move || {
-                while let Some(bytes) = in_rx.blocking_recv() {
-                    if writer.write_all(&bytes).is_err() {
-                        break;
-                    }
-                }
-            }),
-        )?;
-        spawn(
-            "wsl-exit",
-            Box::new(move || {
-                let _ = exit_tx.send(child.wait().ok().map(|s| s.exit_code()));
-            }),
-        )?;
-        Ok(Shell {
-            console: pair.master,
-            killer,
-            output,
-            input,
-            exit,
-        })
-    }
-
     pub async fn run(
         emit: Arc<Emitter>,
         params: OpenParams,
@@ -213,78 +124,24 @@ mod windows {
         } = params;
         emit.status(&SessionStatus::Connecting);
         tracing::info!(session = %id, connection = %connection.id, distribution = %connection.host, "wsl starting");
-        let started = tokio::task::spawn_blocking(move || start(&connection, cols, rows))
-            .await
-            .unwrap_or_else(|e| Err(format!("could not start WSL: {e}")));
-        let Shell {
-            console,
-            mut killer,
-            mut output,
-            input,
-            mut exit,
-        } = match started {
-            Ok(s) => s,
-            Err(e) => {
-                emit.fail(SessionError::new("wsl", e));
-                return;
-            }
-        };
-        emit.status(&SessionStatus::terminal_connected(Vec::new()));
-
-        let mut decoder = Utf8Decoder::default();
-        // The shell's exit code; None if the user closed the session.
-        let exited = loop {
-            tokio::select! {
-                Some(bytes) = output.recv() => emit.data(decoder.decode(&bytes)),
-                code = &mut exit => break Some(code.ok().flatten()),
-                cmd = rx.recv() => match cmd {
-                    Some(SessionCmd::Input(bytes)) => {
-                        let _ = input.send(bytes);
-                    }
-                    Some(SessionCmd::Resize { cols, rows }) => {
-                        if let Err(e) = console.resize(size(cols, rows)) {
-                            tracing::warn!(session = %id, error = %e, "wsl resize failed");
-                        }
-                    }
-                    Some(SessionCmd::Break) => {}
-                    Some(SessionCmd::Close) | None => break None,
-                },
-            }
-        };
-
-        // Closing the console hangs up the shell and ends its output, but may wait for that
-        // output to be read, so it happens beside reading the rest.
-        drop(input);
-        let closing = tokio::task::spawn_blocking(move || drop(console));
-        let rest = async {
-            while let Some(bytes) = output.recv().await {
-                emit.data(decoder.decode(&bytes));
-            }
-            let _ = closing.await;
-        };
-        let _ = tokio::time::timeout(CLOSE_TIMEOUT, rest).await;
-        if exited.is_none()
-            && tokio::time::timeout(CLOSE_TIMEOUT, &mut exit)
-                .await
-                .is_err()
-        {
-            let _ = killer.kill();
-        }
-        // Drops a receiver the output thread may still be sending to; it goes on reading.
-        drop(output);
-
-        match exited {
+        let mut cmd = CommandBuilder::new(wsl_exe());
+        cmd.args(arguments(&connection));
+        match console::run(&emit, cmd, (cols, rows), &mut rx).await {
+            Err(e) => emit.fail(SessionError::new(
+                "wsl",
+                format!("WSL did not start; is it installed? (wsl --install): {e}"),
+            )),
             // A shell's own exit code is a byte. wsl.exe ends with -1 when it could not
             // start one, after printing why.
-            Some(Some(code)) if code > 255 => emit.fail(SessionError::new(
+            Ok(Ended::Exited(Some(code))) if code > 255 => emit.fail(SessionError::new(
                 "wsl",
                 "WSL could not run the shell; the terminal shows its message",
             )),
-            Some(code) => {
+            Ok(Ended::Exited(code)) => {
                 tracing::info!(session = %id, exit_status = ?code, "wsl ended");
                 emit.status(&SessionStatus::Closed { exit_status: code });
             }
-            None => {
+            Ok(Ended::Closed) => {
                 tracing::info!(session = %id, "wsl closed");
                 emit.status(&SessionStatus::Closed { exit_status: None });
             }
