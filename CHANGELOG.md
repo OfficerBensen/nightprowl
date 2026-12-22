@@ -6,6 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+
+### Added
+
+- Reorder saved connections by dragging them in the list: to another place, into a folder (drop on its heading, even a closed one) or out to Ungrouped. A line or a frame shows where the connection will land; Esc cancels. **Ctrl+Shift+PageUp/PageDown** moves the focused connection from the keyboard, on into the next folder at either end. The order is saved, and exports keep it. Search results are alphabetical and cannot be dragged.
+- Update check: **Check for updates** in the About dialog asks GitHub for the latest release and, when it is newer, shows its version, its notes and a button that opens its download page. Nothing is downloaded or installed. **Check for updates when Nightprowl starts** is there too, off by default; when it finds a newer version, the app bar shows it. The request carries nothing about you, your connections or your version.
+- **Report issue** in the app bar and the About dialog: opens a new GitHub issue in your browser, started with the app version, operating system and CPU type, after showing you that text. You submit it with your own GitHub account.
+
+### Changed
+
+- The connection list is in your own order instead of always alphabetical. It starts out alphabetical; new and imported connections go to the end of their folder, and a duplicate goes right after its original. Folders stay alphabetical.
+- The RDP sign-in prompt asks for a username as well as a password. It starts from the connection's saved username; what you type is used for that session only and is not saved. The tab shows who signed in.
+
+### Fixed
+
+- The rpm installs on SUSE (SLES 15 SP7): it asked for the PC/SC library by its Fedora package name, which SUSE does not have. It now asks for the library itself.
+
+## [0.3.0] - 2026-12-19
+
 ### Added
 
 - Pop out: an RDP or VNC tab can move to its own window without reconnecting. Resizing that window resizes the remote desktop when the server allows it; otherwise the picture is scaled to fit. Closing the window ends the session; **Back to tab** moves it back into a tab of the main window.

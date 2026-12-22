@@ -345,6 +345,20 @@ fn has_control_chars(s: &str) -> bool {
     s.chars().any(char::is_control)
 }
 
+/// Trims and checks a username, saved or typed at a sign-in prompt.
+pub fn normalize_username(username: &str) -> AppResult<String> {
+    let username = username.trim();
+    if username.len() > MAX_USERNAME_LEN {
+        return Err(invalid(format!(
+            "username is longer than {MAX_USERNAME_LEN} characters"
+        )));
+    }
+    if has_control_chars(username) {
+        return Err(invalid("username contains control characters"));
+    }
+    Ok(username.to_owned())
+}
+
 /// Trims and checks a display name (folder or connection).
 pub fn normalize_name(name: &str, what: &str) -> AppResult<String> {
     let name = name.trim();
@@ -390,15 +404,7 @@ impl ConnectionInput {
             return Err(invalid("port must be between 1 and 65535"));
         }
 
-        self.username = self.username.trim().to_owned();
-        if self.username.len() > MAX_USERNAME_LEN {
-            return Err(invalid(format!(
-                "username is longer than {MAX_USERNAME_LEN} characters"
-            )));
-        }
-        if has_control_chars(&self.username) {
-            return Err(invalid("username contains control characters"));
-        }
+        self.username = normalize_username(&self.username)?;
 
         if !self.auth_method.allowed_for(self.protocol) {
             return Err(invalid(format!(

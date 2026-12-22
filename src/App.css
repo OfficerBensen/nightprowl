@@ -164,6 +164,23 @@ button > .icon:only-child { margin-inline: auto; }
 .conn:hover .conn-go, .conn.selected .conn-go, .conn-go:focus-visible { opacity: 1; }
 .conn-go:hover:not(:disabled) { color: var(--text); }
 
+/* Dragging a connection in the list: a line where it will land, or a frame around the folder that takes it. */
+body.dragging-row, body.dragging-row * { cursor: grabbing !important; user-select: none; }
+.conn.dragging { opacity: .45; }
+.conn-item { position: relative; }
+.conn-item.drop-before::before, .conn-item.drop-after::after {
+  content: ""; position: absolute; left: var(--drop-indent, 8px); right: 4px; height: 2px; border-radius: 1px;
+  background: var(--accent); pointer-events: none; z-index: 1;
+}
+.conn-item.drop-before::before { top: -1px; }
+.conn-item.drop-after::after { bottom: -1px; }
+.group-head.drop-into { background: var(--accent-dim); box-shadow: inset 0 0 0 2px var(--accent); }
+.drag-ghost {
+  position: fixed; top: 0; left: 0; z-index: 60; max-width: 240px; padding: 4px 10px; border-radius: 6px;
+  background: var(--panel2); border: 1px solid var(--accent); box-shadow: 0 4px 14px var(--shadow); pointer-events: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
 .proto {
   font-size: var(--text-tag); font-weight: 700; letter-spacing: .3px; padding: 2px 4px; border-radius: 4px;
   min-width: 32px; text-align: center; flex-shrink: 0; background: var(--info-bg); color: var(--info);
@@ -227,6 +244,7 @@ button > .icon:only-child { margin-inline: auto; }
 .toolbar-icons { display: flex; gap: 2px; flex-shrink: 0; }
 .toolbar-icons .icon-btn { display: grid; place-items: center; padding: 6px; border-radius: 6px; }
 .toolbar-icons .icon-btn:hover:not(:disabled) { background: var(--hover); }
+.toolbar-icons .update-btn { padding: 6px 8px; font-size: var(--text-body); font-weight: 600; white-space: nowrap; }
 
 /* Badges */
 .badge {
@@ -482,6 +500,8 @@ body.resizing-column, body.resizing-column * { cursor: row-resize !important; us
 }
 .dialog h3 { margin: 0; font-size: var(--text-title); font-weight: 600; }
 .dialog p { margin: 0; line-height: 1.5; }
+.secret-form label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: var(--text-small); }
+.secret-form label > input { font-size: var(--text-body); color: var(--text); }
 .dialog-danger { border-color: var(--danger); }
 .dialog-danger h3 { color: var(--danger); }
 .fingerprints { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; margin: 0; }
@@ -492,7 +512,19 @@ body.resizing-column, body.resizing-column * { cursor: row-resize !important; us
 .conflict-actions { flex-wrap: wrap; }
 .about { flex-direction: row; align-items: flex-start; gap: 18px; }
 .about img { width: 64px; height: 64px; flex-shrink: 0; }
-.about-text { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.about-text { display: flex; flex-direction: column; gap: 10px; min-width: 0; flex: 1; }
+.about, .report-issue { max-height: calc(100vh - 32px); overflow: auto; }
+.report-issue .plain-text { max-height: none; flex-shrink: 0; }
+.about-updates {
+  display: flex; flex-direction: column; gap: 10px; padding: 12px 0; border: solid var(--border); border-width: 1px 0;
+}
+.about-updates > [role="status"]:empty { display: none; }
+.about-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Text shown exactly as it is: an issue's starting text, release notes. */
+.plain-text {
+  max-height: min(240px, 30vh); overflow: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--field); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+}
 
 /* SFTP files panel */
 .session-body { flex: 1; display: flex; min-height: 0; }

@@ -105,37 +105,61 @@ export function SecretDialog(props: {
   message: string | null;
   /** Names who is asking when it is not the connection itself (a jump host). */
   title?: string;
-  onSubmit: (secret: string) => void;
+  /** Also asks for the username, starting from this one (RDP). */
+  username?: string;
+  onSubmit: (secret: string, username: string | null) => void;
   onCancel: () => void;
 }) {
   const trap = useModalFocus();
   // Lives only while the dialog is open; cleared before it is sent.
   const [value, setValue] = useState("");
+  const [username, setUsername] = useState(props.username ?? "");
+  const askUsername = props.username !== undefined;
   const label = SECRET_LABELS[props.kind];
 
   function submit(e: FormEvent) {
     e.preventDefault();
     const secret = value;
     setValue("");
-    props.onSubmit(secret);
+    props.onSubmit(secret, askUsername ? username.trim() : null);
   }
 
   return (
     <div className="overlay" role="dialog" aria-modal="true" ref={trap} aria-labelledby="secret-title">
-      <form className="dialog" onSubmit={submit} autoComplete="off">
-        <h3 id="secret-title">{props.title ?? label}</h3>
+      <form className="dialog secret-form" onSubmit={submit} autoComplete="off">
+        <h3 id="secret-title">{props.title ?? (askUsername ? "Sign in" : label)}</h3>
         {props.message && <p className="muted">{props.message}</p>}
-        <input
-          type="password"
-          aria-label={label}
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          autoFocus
-        />
+        {askUsername && (
+          <label>
+            Username
+            <input
+              maxLength={255}
+              spellCheck={false}
+              autoCapitalize="off"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              autoFocus={!props.username}
+              required
+            />
+          </label>
+        )}
+        <label>
+          {/* Alone, the field is named by the dialog's title. */}
+          {askUsername && label}
+          <input
+            type="password"
+            aria-label={label}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            autoFocus={!askUsername || !!props.username}
+          />
+        </label>
         <p className="hint">
           {props.kind === "pin"
             ? "Unlocks the card until it is removed or you lock smart cards; the PIN itself is not kept or saved."
-            : "Used for this connection only; it is not saved."}
+            : askUsername
+              ? "Used for this session only; neither is saved. For a domain account, enter DOMAIN\\user or user@domain."
+              : "Used for this connection only; it is not saved."}
         </p>
         <div className="editor-foot">
           <button type="button" onClick={props.onCancel}>

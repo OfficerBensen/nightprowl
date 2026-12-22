@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-issue-report"
+description = "Enables the issue_report command without any pre-configured scope."
+commands.allow = ["issue_report"]
+
+[[permission]]
+identifier = "deny-issue-report"
+description = "Denies the issue_report command without any pre-configured scope."
+commands.deny = ["issue_report"]

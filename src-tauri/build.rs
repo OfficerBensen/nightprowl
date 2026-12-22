@@ -7,6 +7,7 @@ const COMMANDS: &[&str] = &[
     "update_connection",
     "delete_connection",
     "duplicate_connection",
+    "move_connection",
     "list_folders",
     "create_folder",
     "update_folder",
@@ -45,6 +46,11 @@ const COMMANDS: &[&str] = &[
     "list_snippets",
     "save_snippet",
     "delete_snippet",
+    "check_for_updates",
+    "startup_update_check",
+    "set_startup_update_check",
+    "issue_report",
+    "open_project_page",
 ];
 
 fn main() {

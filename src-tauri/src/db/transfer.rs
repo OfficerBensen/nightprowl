@@ -334,6 +334,45 @@ mod tests {
     }
 
     #[test]
+    fn the_saved_order_survives_export_and_import() {
+        let names = |conn: &SqliteConn, grouped: bool| -> Vec<String> {
+            repo::list_connections(conn)
+                .unwrap()
+                .into_iter()
+                .filter(|c| c.folder_id.is_some() == grouped)
+                .map(|c| c.name)
+                .collect()
+        };
+        let src = Db::open_in_memory().unwrap();
+        let conn = src.lock().unwrap();
+        let folder = repo::insert_folder(
+            &conn,
+            FolderInput {
+                name: "Prod".into(),
+                parent_id: None,
+            },
+        )
+        .unwrap();
+        for (name, grouped) in [("c", false), ("z", true), ("a", false), ("y", true)] {
+            let mut input = ssh_input();
+            input.name = name.into();
+            input.folder_id = grouped.then(|| folder.id.clone());
+            repo::insert_connection(&conn, &new_id(), input, None).unwrap();
+        }
+        let json = serde_json::to_string(&export(&conn).unwrap()).unwrap();
+
+        // Imported connections go after the ones already there.
+        let dst = Db::open_in_memory().unwrap();
+        let conn = dst.lock().unwrap();
+        let mut input = ssh_input();
+        input.name = "mine".into();
+        repo::insert_connection(&conn, &new_id(), input, None).unwrap();
+        import(&conn, parse(&json).unwrap()).unwrap();
+        assert_eq!(names(&conn, false), ["mine", "c", "a"]);
+        assert_eq!(names(&conn, true), ["z", "y"]);
+    }
+
+    #[test]
     fn x11_forwarding_is_turned_off_on_import() {
         let json = r#"{"format":"nightprowl-connections","version":1,"exportedAt":0,"folders":[],
             "connections":[

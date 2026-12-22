@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useModalFocus } from "./lib/modalFocus";
 import { listen } from "@tauri-apps/api/event";
 import eyes from "./assets/eyes.png";
+import { AboutDialog } from "./components/AboutDialog";
 import { ConnectionEditor } from "./components/ConnectionEditor";
 import { FolderEditor } from "./components/FolderEditor";
 import { KnownHostsDialog } from "./components/KnownHostsDialog";
+import { ReportIssueDialog } from "./components/ReportIssueDialog";
 import { SmartCardDialog } from "./components/SmartCardDialog";
 import { AppearanceDialog } from "./components/AppearanceDialog";
 import { DesktopTab } from "./components/DesktopTab";
@@ -16,9 +17,10 @@ import { SnippetsDialog } from "./components/SnippetsDialog";
 import { QuickConnect } from "./components/QuickConnect";
 import { fontSizeKey, stepFontSize } from "./lib/appearance";
 import { useBroadcast } from "./lib/broadcast";
+import { moveInList, type Place } from "./lib/connectionOrder";
 import { noteConnectionOpened } from "./lib/connectionSearch";
 import { SIDEBAR_MIN, clampSidebar, loadSidebarWidth, saveSidebarWidth, sidebarMax } from "./lib/sidebarWidth";
-import { errorMessage, ipc, type AppInfo, type Connection, type Folder, type SessionState } from "./lib/ipc";
+import { errorMessage, ipc, type AppInfo, type AvailableUpdate, type Connection, type Folder, type SessionState } from "./lib/ipc";
 import {
   MAX_PANES,
   arrange,
@@ -77,6 +79,9 @@ function reorder<T>(list: T[], from: number, to: number): T[] {
   return next;
 }
 
+/** The startup update check runs once per launch, even when StrictMode mounts App twice. */
+let startupCheckDone = false;
+
 export default function App() {
   const [folders, setFolders] = useState<Folder[]>([]);
   const [connections, setConnections] = useState<Connection[]>([]);
@@ -91,6 +96,9 @@ export default function App() {
   /** The sidebar's width in px, or null for the stylesheet's default. */
   const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth);
   const [about, setAbout] = useState<AppInfo | null>(null);
+  const [showReport, setShowReport] = useState(false);
+  /** A newer release, once a check has found one. */
+  const [update, setUpdate] = useState<AvailableUpdate | null>(null);
   // Bumped to remount an editor when the same item is reopened.
   const [paneKey, setPaneKey] = useState(0);
   const [status, setStatus] = useState<{ text: string; error: boolean } | null>(null);
@@ -118,6 +126,23 @@ export default function App() {
     void refresh();
   }, [refresh]);
 
+  // Only if the user turned it on (About). A failure stays quiet: nobody asked just now, and About can check again.
+  useEffect(() => {
+    if (startupCheckDone) return;
+    startupCheckDone = true;
+    void (async () => {
+      try {
+        if (!(await ipc.startupUpdateCheck())) return;
+        const result = await ipc.checkForUpdates();
+        if (result.status === "available") setUpdate(result);
+      } catch {
+        // Logged by the backend.
+      }
+    })();
+  }, []);
+
+  /** The last sidebar move being saved. */
+  const movesRef = useRef<Promise<void>>(Promise.resolve());
   const connectionsRef = useRef(connections);
   useEffect(() => {
     connectionsRef.current = connections;
@@ -181,6 +206,13 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  function openAbout() {
+    ipc
+      .appInfo()
+      .then(setAbout)
+      .catch((e: unknown) => setStatus({ text: errorMessage(e), error: true }));
+  }
 
   function openQuick() {
     quickReturnRef.current = null;
@@ -272,6 +304,19 @@ export default function App() {
     setTabs((t) => [...t, { tabId, connection: c, state: "connecting" }]);
     setPages((p) => [...p, page]);
     setActivePage(page.id);
+  }
+
+  /** Moves a connection in the sidebar: shown at once, saved one after another so quick moves land in order. */
+  function moveConnection(id: string, to: Place) {
+    setConnections((list) => moveInList(list, id, to));
+    movesRef.current = movesRef.current.then(async () => {
+      try {
+        await ipc.moveConnection(id, to.folderId, to.beforeId);
+      } catch (e) {
+        await refresh();
+        setStatus({ text: `Could not move the connection: ${errorMessage(e)}`, error: true });
+      }
+    });
   }
 
   /** Closes a whole tab and every session in it. */
@@ -451,18 +496,16 @@ export default function App() {
         onQuickConnect={openQuick}
         onSmartCards={() => setShowSmartCards(true)}
         onAppearance={() => setShowAppearance(true)}
-        onAbout={() => {
-          ipc
-            .appInfo()
-            .then(setAbout)
-            .catch((e: unknown) => setStatus({ text: errorMessage(e), error: true }));
-        }}
+        onReportIssue={() => setShowReport(true)}
+        onAbout={openAbout}
+        updateVersion={update?.version ?? null}
       />
       <Sidebar
         folders={folders}
         connections={connections}
         selection={selection}
         onConnect={connect}
+        onMove={moveConnection}
         onSelect={(s) => {
           if (!s) open({ kind: "empty" });
           else if (s.kind === "connection") open({ kind: "connection", id: s.id, folderId: null });
@@ -507,7 +550,19 @@ export default function App() {
           onClose={() => closeQuick(true)}
         />
       )}
-      {about && <AboutDialog info={about} onClose={() => setAbout(null)} />}
+      {about && (
+        <AboutDialog
+          info={about}
+          update={update}
+          onUpdate={setUpdate}
+          onReportIssue={() => {
+            setAbout(null);
+            setShowReport(true);
+          }}
+          onClose={() => setAbout(null)}
+        />
+      )}
+      {showReport && <ReportIssueDialog onClose={() => setShowReport(false)} />}
       <main className="workspace">
         <div className="tabbar" role="tablist" aria-label="Sessions" onKeyDown={tabListKey}>
           {pages.length > 0 && (
@@ -763,46 +818,13 @@ function Welcome({ onNewConnection }: { onNewConnection: () => void }) {
       </button>
       <ul className="tips">
         <li>Ctrl+K (Ctrl+Shift+K in a terminal) finds a saved connection by name, host or tag and opens it.</li>
+        <li>Drag a connection in the list to reorder it or put it in a folder; Ctrl+Shift+PageUp/PageDown moves the focused one.</li>
         <li>Open the same host as many times as you like; every tab is its own session. Drag tabs to reorder them.</li>
         <li>In a terminal, Ctrl+Shift+C copies the selection and Ctrl+Shift+V pastes. Ctrl+click opens a link.</li>
         <li>Split a terminal with Alt+Shift+Plus or Alt+Shift+Minus; Broadcast (Ctrl+Shift+B) types into several at once; Ctrl+Shift+S types a saved snippet.</li>
         <li>Files opens an SFTP browser on the same SSH connection; transfers show in the bar below.</li>
         <li>SSH, SFTP, RDP and VNC. Smart cards (CAC/PIV) work for SSH sign-in and RDP redirection.</li>
       </ul>
-    </div>
-  );
-}
-
-function AboutDialog({ info, onClose }: { info: AppInfo; onClose: () => void }) {
-  const trap = useModalFocus();
-  return (
-    <div
-      className="overlay overlay-window"
-      role="dialog"
-      aria-modal="true" ref={trap}
-      aria-labelledby="about-title"
-      onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
-      }}
-    >
-      <div className="dialog about">
-        <img src={eyes} alt="" />
-        <div className="about-text">
-          <h3 id="about-title">
-            {info.name} {info.version}
-          </h3>
-          <p>Remote connections in tabs: SSH and SFTP with Modern, FIPS and Legacy crypto profiles, RDP, VNC, and CAC/PIV smart cards.</p>
-          <p className="muted">
-            Local only: no cloud sync, no telemetry. Passwords and passphrases are kept in the operating system's keyring, never
-            in the app's database.
-          </p>
-          <div className="editor-foot">
-            <button type="button" className="primary" autoFocus onClick={onClose}>
-              Close
-            </button>
-          </div>
-        </div>
-      </div>
     </div>
   );
 }

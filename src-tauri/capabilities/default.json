@@ -12,6 +12,7 @@
     "allow-update-connection",
     "allow-delete-connection",
     "allow-duplicate-connection",
+    "allow-move-connection",
     "allow-list-folders",
     "allow-create-folder",
     "allow-update-folder",
@@ -49,6 +50,11 @@
     "allow-list-snippets",
     "allow-save-snippet",
     "allow-delete-snippet",
+    "allow-check-for-updates",
+    "allow-startup-update-check",
+    "allow-set-startup-update-check",
+    "allow-issue-report",
+    "allow-open-project-page",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]

@@ -20,6 +20,24 @@ export interface AppInfo {
   version: string;
 }
 
+/** Mirrors `UpdateCheck` in src-tauri/src/github.rs. `notes` is untrusted: show it as plain text only. */
+export type UpdateCheck = { status: "up_to_date" } | AvailableUpdate;
+
+export interface AvailableUpdate {
+  status: "available";
+  version: string;
+  notes: string;
+}
+
+/** The text a new GitHub issue starts with. */
+export interface IssueReport {
+  title: string;
+  body: string;
+}
+
+/** The project's own GitHub pages; the backend builds the address. */
+export type ProjectPage = { page: "new_issue" } | { page: "releases" } | { page: "release"; version: string };
+
 export type Protocol = "ssh" | "sftp" | "rdp" | "vnc";
 export type AuthMethod = "none" | "password" | "key" | "agent" | "smartcard";
 export type CryptoProfile = "modern" | "fips" | "legacy";
@@ -182,6 +200,8 @@ export interface SessionError {
 
 /** Mirrors `rdp::RdpInfo`. */
 export interface RdpInfo {
+  /** Who signed in: the saved username, or the one typed at the prompt. */
+  username: string;
   /** "NLA (CredSSP)" or "TLS". */
   security: string;
   tlsVersion: string;
@@ -394,6 +414,12 @@ export interface SnippetInput {
 
 export const ipc = {
   appInfo: () => invoke<AppInfo>("app_info"),
+  /** Asks GitHub for the newest release. */
+  checkForUpdates: () => invoke<UpdateCheck>("check_for_updates"),
+  startupUpdateCheck: () => invoke<boolean>("startup_update_check"),
+  setStartupUpdateCheck: (enabled: boolean) => invoke<null>("set_startup_update_check", { enabled }),
+  issueReport: () => invoke<IssueReport>("issue_report"),
+  openProjectPage: (page: ProjectPage) => invoke<null>("open_project_page", { page }),
 
   listConnections: () => invoke<Connection[]>("list_connections"),
   createConnection: (input: ConnectionInput, secret: string | null) =>
@@ -402,6 +428,9 @@ export const ipc = {
     invoke<Connection>("update_connection", { id, input, secret }),
   deleteConnection: (id: string) => invoke<null>("delete_connection", { id }),
   duplicateConnection: (id: string) => invoke<Connection>("duplicate_connection", { id }),
+  /** Moves it into a folder (null: Ungrouped), before another connection there or (null) to the end. */
+  moveConnection: (id: string, folderId: string | null, beforeId: string | null) =>
+    invoke<null>("move_connection", { id, folderId, beforeId }),
 
   listFolders: () => invoke<Folder[]>("list_folders"),
   createFolder: (input: FolderInput) => invoke<Folder>("create_folder", { input }),
@@ -417,19 +446,21 @@ export const ipc = {
   openSshSession: (sessionId: string, connectionId: string, cols: number, rows: number, secret: string | null) =>
     invoke<null>("open_ssh_session", { sessionId, connectionId, cols, rows, secret }),
   /** Starts an RDP session; subscribe with `listenSession(sessionId, …)` first. Frames arrive on
-   * `frames` as binary messages (see src-tauri/src/rdp/frames.rs). */
+   * `frames` as binary messages (see src-tauri/src/rdp/frames.rs). `username`, typed at the
+   * prompt, replaces the saved one for this session. */
   openRdpSession: (
     sessionId: string,
     connectionId: string,
     width: number,
     height: number,
+    username: string | null,
     secret: string | null,
     frames: Channel<ArrayBuffer>,
-  ) => invoke<null>("open_rdp_session", { sessionId, connectionId, width, height, secret, frames }),
+  ) => invoke<null>("open_rdp_session", { sessionId, connectionId, width, height, username, secret, frames }),
   rdpInput: (sessionId: string, events: RdpInputEvent[]) => invoke<null>("rdp_input", { sessionId, events }),
   rdpResize: (sessionId: string, width: number, height: number) =>
     invoke<null>("rdp_resize", { sessionId, width, height }),
-  /** Starts a VNC session; like `openRdpSession`. */
+  /** Starts a VNC session; like `openRdpSession`, but always with the saved username. */
   openVncSession: (
     sessionId: string,
     connectionId: string,

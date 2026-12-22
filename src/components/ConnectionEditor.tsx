@@ -1,4 +1,5 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { byName } from "../lib/connectionSearch";
 import { useModalFocus } from "../lib/modalFocus";
 import {
   AUTH_METHODS,
@@ -110,7 +111,7 @@ function jumpHostOptions(connections: Connection[], selfId: string | null): Conn
     }
     return false;
   };
-  return connections.filter((c) => isSsh(c.protocol) && !(selfId !== null && throughSelf(c)));
+  return connections.filter((c) => isSsh(c.protocol) && !(selfId !== null && throughSelf(c))).sort(byName);
 }
 
 const parseTags = (text: string) =>
@@ -151,6 +152,14 @@ export function ConnectionEditor(props: Props) {
   /** Shown when Connect is pressed with unsaved edits. */
   const [askSave, setAskSave] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
+
+  // Moved in the sidebar while open here: follow it, or saving would move it back. A folder picked in the form stays.
+  const savedFolder = connection?.folderId ?? null;
+  const [knownFolder, setKnownFolder] = useState(savedFolder);
+  if (connection && savedFolder !== knownFolder) {
+    setKnownFolder(savedFolder);
+    if (form.folderId === knownFolder) setForm({ ...form, folderId: savedFolder });
+  }
 
   const set = <K extends keyof ConnectionInput>(key: K, value: ConnectionInput[K]) =>
     setForm((f) => ({ ...f, [key]: value }));

@@ -183,6 +183,27 @@ where
     Ok((tls, presented))
 }
 
+/// Connects to a public HTTPS server: the handshake fails unless its certificate chains to
+/// the OS trust store and matches `host`. No prompt and no pinning.
+pub async fn connect_trusted<S>(stream: S, host: &str) -> io::Result<TlsStream<S>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let verifier = platform_verifier(&provider)
+        .ok_or_else(|| io::Error::other("the system has no trusted certificates"))?;
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(io::Error::other)?
+        .with_webpki_verifier(verifier)
+        .with_no_client_auth();
+    let name = ServerName::try_from(host.to_owned())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid host name"))?;
+    tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect(name, stream)
+        .await
+}
+
 /// Decides whether to trust the server's certificate, asking the user if needed.
 /// Returns "system" (chains to the OS trust store) or "pinned".
 pub async fn check_certificate(

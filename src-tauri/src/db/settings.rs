@@ -8,6 +8,8 @@ use crate::error::AppResult;
 
 /// Path of the PKCS#11 module used for smart cards (see smartcard/module.rs).
 pub const PKCS11_MODULE: &str = "pkcs11_module";
+/// "1" to check GitHub for a newer release when the app starts; absent means off.
+pub const STARTUP_UPDATE_CHECK: &str = "startup_update_check";
 
 pub fn get(db: &Db, key: &str) -> AppResult<Option<String>> {
     let conn = db.lock()?;

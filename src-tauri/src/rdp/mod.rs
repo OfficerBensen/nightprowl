@@ -109,6 +109,8 @@ pub struct RdpParams {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RdpInfo {
+    /// Who signed in: the saved username, or the one typed at the prompt.
+    pub username: String,
     /// "NLA (CredSSP)" or "TLS".
     pub security: String,
     pub tls_version: String,
@@ -403,6 +405,7 @@ async fn connect(
         "TLS"
     };
     let info = RdpInfo {
+        username: conn.username.clone(),
         security: security.to_owned(),
         tls_version: cert.version.clone(),
         tls_cipher_suite: cert.cipher_suite.clone(),

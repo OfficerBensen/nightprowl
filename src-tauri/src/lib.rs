@@ -5,6 +5,7 @@ mod clipboard;
 mod commands;
 mod db;
 mod error;
+mod github;
 mod rdp;
 mod secrets;
 mod session;
@@ -96,6 +97,7 @@ pub fn run() {
             conn_cmd::update_connection,
             conn_cmd::delete_connection,
             conn_cmd::duplicate_connection,
+            conn_cmd::move_connection,
             conn_cmd::list_folders,
             conn_cmd::create_folder,
             conn_cmd::update_folder,
@@ -134,6 +136,11 @@ pub fn run() {
             commands::snippets::list_snippets,
             commands::snippets::save_snippet,
             commands::snippets::delete_snippet,
+            commands::github::check_for_updates,
+            commands::github::startup_update_check,
+            commands::github::set_startup_update_check,
+            commands::github::issue_report,
+            commands::github::open_project_page,
         ])
         .build(tauri::generate_context!())
         .map(|app| {
