@@ -39,7 +39,6 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, BufReader, ReadHalf};
-use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -49,6 +48,7 @@ use crate::clipboard::{self, LastText};
 use crate::db::Db;
 use crate::db::models::{AuthMethod, Connection, CryptoProfile};
 use crate::db::tls_certs::Service;
+use crate::net::{BoxStream, open_stream};
 use crate::rdp::FrameSink;
 use crate::rdp::frames::{self, DirtyRegion, SharedFrames};
 use crate::session::{
@@ -58,9 +58,8 @@ use crate::ssh::client::{self, CardAuth, SessionError};
 use crate::tls;
 use decode::{Framebuffer, Wire, Zrle, protocol};
 use input::{InputEvent, InputState};
-use rfb::{BoxStream, Screen, Version, encoding, security, vencrypt};
+use rfb::{Screen, Version, encoding, security, vencrypt};
 
-const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Each handshake phase; the certificate prompt is not counted.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Shortest gap between framebuffer update requests (~60 per second).
@@ -157,51 +156,6 @@ struct Ctx<'a> {
     via: Option<client::Via<'a>>,
 }
 
-/// Opens the TCP connection to the VNC server: directly, or from the SSH tunnel's server.
-async fn open_stream(ctx: &Ctx<'_>) -> Result<BoxStream, SessionError> {
-    let conn = ctx.conn;
-    let Some(via) = &ctx.via else {
-        let tcp = tokio::time::timeout(
-            TCP_CONNECT_TIMEOUT,
-            TcpStream::connect((conn.host.as_str(), conn.port)),
-        )
-        .await
-        .map_err(|_| SessionError::new("network", "the connection timed out"))?
-        .map_err(|e| net_error("could not connect", &e))?;
-        let _ = tcp.set_nodelay(true);
-        return Ok(Box::new(tcp));
-    };
-    let channel = tokio::time::timeout(
-        TCP_CONNECT_TIMEOUT,
-        via.handle.channel_open_direct_tcpip(
-            conn.host.as_str(),
-            u32::from(conn.port),
-            "0.0.0.0",
-            0,
-        ),
-    )
-    .await
-    .map_err(|_| {
-        SessionError::new(
-            "network",
-            format!(
-                "timed out connecting to {}:{} through SSH tunnel '{}'",
-                conn.host, conn.port, via.name
-            ),
-        )
-    })?
-    .map_err(|e| {
-        SessionError::new(
-            "network",
-            format!(
-                "SSH tunnel '{}' could not connect to {}:{}: {e}",
-                via.name, conn.host, conn.port
-            ),
-        )
-    })?;
-    Ok(Box::new(channel.into_stream()))
-}
-
 async fn connect(ctx: &Ctx<'_>) -> Result<Connected, SessionError> {
     if !matches!(
         ctx.conn.auth_method,
@@ -226,7 +180,7 @@ async fn connect(ctx: &Ctx<'_>) -> Result<Connected, SessionError> {
 async fn attempt(ctx: &Ctx<'_>, skip_vencrypt: bool) -> Result<Option<Connected>, SessionError> {
     let conn = ctx.conn;
     let allow_insecure = conn.crypto_profile == CryptoProfile::Legacy;
-    let mut stream = open_stream(ctx).await?;
+    let mut stream = open_stream(&conn.host, conn.port, ctx.via.as_ref()).await?;
 
     let (version, offered) = timed(async {
         let v = rfb::handshake_version(&mut stream).await?;

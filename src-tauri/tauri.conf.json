@@ -47,8 +47,8 @@
       "../LICENSE-APACHE": "LICENSE-APACHE",
       "../THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"
     },
-    "shortDescription": "Remote-connection manager for SSH, SFTP, RDP and VNC",
-    "longDescription": "Saves connections and opens SSH, SFTP, RDP and VNC sessions in tabs. Local only: no cloud sync, no telemetry.",
+    "shortDescription": "Remote-connection manager for SSH, SFTP, RDP, VNC, Telnet, serial and WSL",
+    "longDescription": "Saves connections and opens SSH, SFTP, RDP, VNC, Telnet, serial and WSL sessions in tabs. Local only: no cloud sync, no telemetry.",
     "windows": {
       "webviewInstallMode": { "type": "embedBootstrapper" },
       "nsis": { "installMode": "currentUser" }

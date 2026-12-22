@@ -1,6 +1,6 @@
 # Nightprowl
 
-A desktop remote-connection manager for Windows, Linux and macOS. Save your connections, open many sessions at once in tabs, and work over SSH, SFTP, RDP and VNC from one window.
+A desktop remote-connection manager for Windows, Linux and macOS. Save your connections, open many sessions at once in tabs, and work over SSH, SFTP, RDP, VNC, Telnet, serial ports and WSL from one window.
 
 Nightprowl is single-user and local only: no account, no cloud sync, no telemetry. Apart from the servers you connect to, it contacts only GitHub, and only to check for updates: when you ask, or at startup if you turn that on. Passwords and passphrases live in your operating system's keyring, never in the app's database.
 
@@ -49,6 +49,13 @@ Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript fron
 - VeNCrypt with X.509 by default; Raw, CopyRect, RRE, Hextile and ZRLE encodings; server-side resizing
 - Unencrypted VNC only when you turn on "Allow unencrypted" for that connection, with a "Not encrypted" badge on the tab
 
+**Telnet, serial ports and WSL**
+- Telnet with window size, terminal type and local line editing for servers that do not echo. It is not encrypted: the editor warns, the tab shows a "Not encrypted" badge, and an SSH tunnel through a saved SSH connection is one choice away
+- Serial ports (console cables, USB adapters): speed, data bits, parity, stop bits and flow control per connection
+- **Break** in the terminal's bar sends a break on Telnet and serial sessions
+- WSL (Windows only): a shell of any installed distribution, optionally as a chosen Linux user
+- Same terminal as SSH: tabs, split panes (not for a serial port, which can be open only once), Broadcast, snippets and automatic reconnect
+
 **Appearance**
 - Light and dark mode (follows the system by default), several palettes per mode, accent color
 - Window and terminal text size: **Ctrl +**, **Ctrl -**, **Ctrl 0**
@@ -91,6 +98,7 @@ The Windows installers include VcXsrv for SSH X11 forwarding, so no separate X s
 The 0.4.0 installers are **unsigned** (later releases are signed once the signing secrets are set up; see [Code signing](#code-signing)):
 - **Windows**: SmartScreen warns the first time; choose "More info" → "Run anyway".
 - **macOS**: Gatekeeper blocks the app the first time; right-click it in Finder and choose Open.
+- **Linux**: serial ports need your user in the group that owns them (`dialout` on Debian, Ubuntu and Fedora, `uucp` on Arch), for example `sudo usermod -aG dialout $USER`, then sign in again.
 - **Linux**: smart cards need the `pcscd` service. The deb and rpm install the PC/SC library; with the AppImage, install pcsc-lite yourself.
 - **RHEL 9** (and Rocky, Alma and CentOS Stream 9): neither the rpm nor the AppImage runs there directly. RHEL 9 has no WebKitGTK 4.1 package, and its glibc (2.34) is too old for the AppImage. Run the rpm in a Fedora [toolbox](https://containertoolbx.org) instead. Run these as your normal user, from the desktop:
 

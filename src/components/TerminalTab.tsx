@@ -6,6 +6,7 @@ import "@xterm/xterm/css/xterm.css";
 import {
   errorMessage,
   ipc,
+  isLoopback,
   listenSession,
   type Connection,
   type ForwardStatus,
@@ -18,6 +19,7 @@ import {
 } from "../lib/ipc";
 import { fontSizeKey, getAppearance, stepFontSize, terminalTheme, useAppearance } from "../lib/appearance";
 import { broadcastInput, isBroadcasting, registerTerminal, setBroadcasting, stopBroadcasting, useBroadcast } from "../lib/broadcast";
+import { fullTarget } from "../lib/connectionSearch";
 import type { SplitDirection } from "../lib/layout";
 import { useAutoReconnect } from "../lib/reconnect";
 import { FilesPanel } from "./FilesPanel";
@@ -53,7 +55,7 @@ const STATE_TEXT: Record<SessionState, string> = {
   error: "Error",
 };
 
-/** One SSH terminal, with an optional SFTP files panel beside it. Keeps its xterm instance while hidden so the
+/** One terminal: SSH, with an optional SFTP files panel beside it, or Telnet, serial or WSL. Keeps its xterm instance while hidden so the
  * scrollback survives tab switches. */
 export function TerminalTab({ tabId, connection, active, focused, inSplit, onState, onClose, onSplit }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -195,7 +197,9 @@ export function TerminalTab({ tabId, connection, active, focused, inSplit, onSta
       }
       sessionRef.current = { id, unlisten };
       try {
-        await ipc.openSshSession(id, connRef.current.id, term.cols, term.rows, secret);
+        const c = connRef.current;
+        if (c.protocol === "ssh" || c.protocol === "sftp") await ipc.openSshSession(id, c.id, term.cols, term.rows, secret);
+        else await ipc.openTerminalSession(id, c.id, term.cols, term.rows);
       } catch (e) {
         if (sessionRef.current?.id === id) applyStatus({ state: "error", error: { kind: "invalid", message: errorMessage(e) } });
       }
@@ -246,7 +250,7 @@ export function TerminalTab({ tabId, connection, active, focused, inSplit, onSta
       // Alt+Shift+Plus / Alt+Shift+Minus: split this pane beside / below.
       if (ev.altKey && ev.shiftKey && !ev.ctrlKey && (ev.code === "Equal" || ev.code === "Minus")) {
         ev.preventDefault();
-        onSplitRef.current(ev.code === "Equal" ? "row" : "column");
+        if (connRef.current.protocol !== "serial") onSplitRef.current(ev.code === "Equal" ? "row" : "column");
         return false;
       }
       if (!ev.ctrlKey || !ev.shiftKey) return true;
@@ -392,16 +396,37 @@ export function TerminalTab({ tabId, connection, active, focused, inSplit, onSta
 
   const busy = status.state === "connecting" || status.state === "hostKey" || status.state === "authenticating";
   const ended = status.state === "closed" || status.state === "error";
+  const { protocol } = connection;
+  const isSsh = protocol === "ssh" || protocol === "sftp";
+  // A serial port can be open only once.
+  const canSplit = protocol !== "serial";
+  const noSplit = "A serial port can be open in one terminal only";
+
+  /** Sends a break, which network gear takes as the way into its boot loader. */
+  function sendBreak() {
+    const s = sessionRef.current;
+    if (s && connectedRef.current) void ipc.sessionBreak(s.id).catch(() => undefined);
+    termRef.current?.focus();
+  }
 
   return (
     <div className={`session ${inSplit && focused ? "session-focused" : ""}`} hidden={!active}>
       <div className="session-bar">
         <span className={`dot dot-${status.state}`} aria-hidden="true" />
-        <span className="session-target">
-          {connection.username ? `${connection.username}@` : ""}
-          {connection.host}:{connection.port}
-        </span>
-        {connection.cryptoProfile === "legacy" && (
+        <span className="session-target">{fullTarget(connection)}</span>
+        {protocol === "telnet" && !(connection.jumpHostId && isLoopback(connection.host)) && (
+          <span
+            className="badge badge-warn badge-plain"
+            title={
+              connection.jumpHostId
+                ? `Telnet inside SSH: the stretch from the SSH server to ${connection.host} is not encrypted`
+                : "Telnet is not encrypted: anyone on the network path can read what you type, passwords included"
+            }
+          >
+            {connection.jumpHostId ? "Partly encrypted" : "Not encrypted"}
+          </span>
+        )}
+        {isSsh && connection.cryptoProfile === "legacy" && (
           <span
             className="badge badge-warn"
             title="This connection uses the Legacy crypto profile, which allows weak algorithms"
@@ -415,10 +440,12 @@ export function TerminalTab({ tabId, connection, active, focused, inSplit, onSta
             title={
               jumpHosts.length > 0
                 ? `Through ${jumpHosts.map((j) => `${j.name} (${j.host}:${j.port})`).join(", then ")}`
-                : "Connects through a jump host"
+                : protocol === "telnet"
+                  ? "Connects through an SSH tunnel"
+                  : "Connects through a jump host"
             }
           >
-            {jumpHosts.length > 0 ? `via ${jumpHosts.map((j) => j.name).join(" → ")}` : "Jump host"}
+            {jumpHosts.length > 0 ? `via ${jumpHosts.map((j) => j.name).join(" → ")}` : protocol === "telnet" ? "SSH tunnel" : "Jump host"}
           </span>
         )}
         {forwards.length > 0 && <ForwardsBadge forwards={forwards} />}
@@ -448,20 +475,39 @@ export function TerminalTab({ tabId, connection, active, focused, inSplit, onSta
         >
           Broadcast
         </button>
+        {(protocol === "telnet" || protocol === "serial") && (
+          <button
+            type="button"
+            onClick={sendBreak}
+            disabled={status.state !== "connected"}
+            title="Send a break signal; many routers and switches enter their boot loader on it"
+          >
+            Break
+          </button>
+        )}
         <span className="split-group">
-          <button type="button" className="icon-btn" onClick={() => onSplit("row")} aria-label="Split right" title="Split right: another session of this connection beside this one (Alt+Shift+Plus)">
+          <button type="button" className="icon-btn" onClick={() => onSplit("row")} disabled={!canSplit} aria-label="Split right" title={canSplit ? "Split right: another session of this connection beside this one (Alt+Shift+Plus)" : noSplit}>
             <SplitIcon direction="row" />
           </button>
-          <button type="button" className="icon-btn" onClick={() => onSplit("column")} aria-label="Split down" title="Split down: another session of this connection below this one (Alt+Shift+Minus)">
+          <button type="button" className="icon-btn" onClick={() => onSplit("column")} disabled={!canSplit} aria-label="Split down" title={canSplit ? "Split down: another session of this connection below this one (Alt+Shift+Minus)" : noSplit}>
             <SplitIcon direction="column" />
           </button>
         </span>
-        <button type="button" onClick={() => setShowFiles((v) => !v)} aria-pressed={showFiles}>
-          Files
-        </button>
-        <button type="button" onClick={() => setShowInfo((v) => !v)} aria-pressed={showInfo} disabled={!algorithms}>
-          Info
-        </button>
+        {isSsh && (
+          <button type="button" onClick={() => setShowFiles((v) => !v)} aria-pressed={showFiles}>
+            Files
+          </button>
+        )}
+        {(isSsh || connection.jumpHostId) && (
+          <button
+            type="button"
+            onClick={() => setShowInfo((v) => !v)}
+            aria-pressed={showInfo}
+            disabled={!algorithms && jumpHosts.length === 0}
+          >
+            Info
+          </button>
+        )}
         {ended ? (
           <button type="button" onClick={reconnectByHand}>
             Reconnect
@@ -537,7 +583,7 @@ export function TerminalTab({ tabId, connection, active, focused, inSplit, onSta
           </p>
         ))}
 
-      {showInfo && algorithms && (
+      {showInfo && (algorithms || jumpHosts.length > 0) && (
         <dl className="session-info">
           {jumpHosts.map((j, i) => (
             <AlgorithmRows
@@ -546,10 +592,12 @@ export function TerminalTab({ tabId, connection, active, focused, inSplit, onSta
               algorithms={j.algorithms}
             />
           ))}
-          <AlgorithmRows
-            heading={jumpHosts.length > 0 ? `${connection.name} (${connection.host}:${connection.port})` : null}
-            algorithms={algorithms}
-          />
+          {algorithms && (
+            <AlgorithmRows
+              heading={jumpHosts.length > 0 ? `${connection.name} (${connection.host}:${connection.port})` : null}
+              algorithms={algorithms}
+            />
+          )}
           {forwards.length > 0 && (
             <>
               <dt className="session-info-heading">Port forwards</dt>

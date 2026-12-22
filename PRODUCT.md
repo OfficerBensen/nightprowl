@@ -10,11 +10,11 @@ web
 
 ## Users
 
-System administrators and SREs who look after many hosts of mixed kinds: Linux and BSD servers over SSH, Windows machines over RDP, desktops over VNC, and older network gear that only speaks legacy SSH. They need to reach the right host quickly, keep several sessions open side by side, and move files without leaving the window. Smart-card (CAC/PIV) users are a served group, not the only one.
+System administrators and SREs who look after many hosts of mixed kinds: Linux and BSD servers over SSH, Windows machines over RDP, desktops over VNC, and older network gear that only speaks legacy SSH, Telnet or a serial console. They need to reach the right host quickly, keep several sessions open side by side, and move files without leaving the window. Smart-card (CAC/PIV) users are a served group, not the only one.
 
 ## Product Purpose
 
-Nightprowl is a single-user, local-only remote-connection manager. It saves connections (folders, tags, notes, per-connection crypto profile), opens many sessions at once in tabs and split panes, and covers SSH, SFTP, RDP and VNC in one window. Secrets live only in the OS keyring. Success is an admin who keeps it open all day as the one place they reach every host from, and who never has to weaken their security to do so.
+Nightprowl is a single-user, local-only remote-connection manager. It saves connections (folders, tags, notes, per-connection crypto profile), opens many sessions at once in tabs and split panes, and covers SSH, SFTP, RDP, VNC, Telnet, serial ports and WSL in one window. Secrets live only in the OS keyring. Success is an admin who keeps it open all day as the one place they reach every host from, and who never has to weaken their security to do so.
 
 ## Positioning
 
@@ -22,7 +22,7 @@ What neighbouring tools (Termius, MobaXterm, Royal TS, Remmina) can't all truthf
 
 - **Security-first defaults.** Modern-only SSH crypto by default (ML-KEM hybrid KEX, strict KEX), FIPS and Legacy only as explicit per-connection profiles with a warning; host keys and RDP/VNC certificates pinned and a changed key rejected unless confirmed; trust decided before any credential is sent; no telemetry, no account, no cloud sync.
 - **Smart cards built in.** SSH login with the card's PIV key through PKCS#11 (the key never leaves the card) and RDP smart-card redirection, with no extra tools.
-- **All protocols, one window, every OS.** SSH, SFTP, RDP and VNC side by side in tabs on Windows, Linux and macOS.
+- **All protocols, one window, every OS.** SSH, SFTP, RDP, VNC, Telnet and serial ports side by side in tabs on Windows, Linux and macOS, and WSL on Windows.
 - **Free.** No subscription or account.
 
 ## Operating Context
@@ -55,5 +55,5 @@ What neighbouring tools (Termius, MobaXterm, Royal TS, Remmina) can't all truthf
 1. **Safe by default, unsafe only on purpose.** Weaker options exist for real old gear, but they are opt-in per connection and always visibly marked.
 2. **Nothing leaves the machine.** No account, cloud or telemetry; secrets stay in the OS keyring or on the card. The one exception, the update check, asks GitHub for the release list and sends nothing about the user; at startup it is opt-in.
 3. **Built for an all-day shift.** Dense, fast and keyboard-first; many sessions must stay legible and calm for hours.
-4. **One window for every protocol.** SSH, SFTP, RDP and VNC behave alike: same tabs, prompts, status and reconnect.
+4. **One window for every protocol.** SSH, SFTP, RDP, VNC, Telnet, serial and WSL behave alike: same tabs, prompts, status and reconnect.
 5. **Say what is true.** Prompts and badges state the real security state of a session plainly, never reassure beyond it.

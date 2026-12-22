@@ -7,6 +7,9 @@ export const RECONNECT_DELAYS = [5, 10, 20, 30, 30];
 /** The backend's error kind for a connected session that lost its connection (ssh/client.rs). */
 export const CONNECTION_LOST = "connection_lost";
 
+/** Failures that may pass by themselves: the server is unreachable, or a serial adapter is still unplugged (serial.rs). */
+const MAY_PASS = ["network", "port_unavailable"];
+
 export interface ReconnectCountdown {
   /** 1-based number of the attempt being counted down to. */
   attempt: number;
@@ -23,7 +26,7 @@ export function reconnectAction(s: SessionStatus, attemptsMade: number): "start"
   if (s.state === "connecting" || s.state === "hostKey" || s.state === "authenticating") return "keep";
   if (s.state !== "error") return "stop";
   if (s.error.kind === CONNECTION_LOST) return "start";
-  if (s.error.kind === "network" && attemptsMade > 0) return attemptsMade < RECONNECT_DELAYS.length ? "retry" : "stop";
+  if (MAY_PASS.includes(s.error.kind) && attemptsMade > 0) return attemptsMade < RECONNECT_DELAYS.length ? "retry" : "stop";
   return "stop";
 }
 

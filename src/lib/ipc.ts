@@ -38,7 +38,7 @@ export interface IssueReport {
 /** The project's own GitHub pages; the backend builds the address. */
 export type ProjectPage = { page: "new_issue" } | { page: "releases" } | { page: "release"; version: string };
 
-export type Protocol = "ssh" | "sftp" | "rdp" | "vnc";
+export type Protocol = "ssh" | "sftp" | "rdp" | "vnc" | "telnet" | "serial" | "wsl";
 export type AuthMethod = "none" | "password" | "key" | "agent" | "smartcard";
 export type CryptoProfile = "modern" | "fips" | "legacy";
 
@@ -59,7 +59,9 @@ export interface Connection {
   id: string;
   name: string;
   protocol: Protocol;
+  /** Serial: the port's name. WSL: the distribution, empty for the default one. */
   host: string;
+  /** 0 for serial and WSL. */
   port: number;
   username: string;
   authMethod: AuthMethod;
@@ -74,10 +76,12 @@ export interface Connection {
   sharedClipboard: boolean;
   /** RDP and VNC only: how the desktop is shown when it opens. */
   desktopScaling: DesktopScaling;
-  /** SSH and SFTP only: the saved SSH connection to go through (ProxyJump). */
+  /** The saved SSH connection to go through: a jump host for SSH and SFTP, a tunnel for VNC and Telnet. */
   jumpHostId: string | null;
   /** SSH and SFTP only: port forwards opened with the session, in order. */
   portForwards: PortForward[];
+  /** Serial only: the line settings. */
+  serial: SerialSettings;
   hasSecret: boolean;
   createdAt: number;
   updatedAt: number;
@@ -100,7 +104,26 @@ export interface ConnectionInput {
   desktopScaling: DesktopScaling;
   jumpHostId: string | null;
   portForwards: PortForward[];
+  serial: SerialSettings;
 }
+
+/** Mirrors `db::models::SerialSettings`: a serial connection's line settings. */
+export interface SerialSettings {
+  baudRate: number;
+  dataBits: number;
+  parity: "none" | "odd" | "even";
+  stopBits: number;
+  flowControl: "none" | "xonxoff" | "rtscts";
+}
+
+/** 9600 8N1, what most console ports use. */
+export const DEFAULT_SERIAL: SerialSettings = {
+  baudRate: 9600,
+  dataBits: 8,
+  parity: "none",
+  stopBits: 1,
+  flowControl: "none",
+};
 
 /**
  * Mirrors `db::models::PortForward`. "local": listen here, connect to the target through the
@@ -155,7 +178,15 @@ export interface ImportSummary {
   forwardsDisabled: number;
 }
 
-export const DEFAULT_PORTS: Record<Protocol, number> = { ssh: 22, sftp: 22, rdp: 3389, vnc: 5900 };
+export const DEFAULT_PORTS: Record<Protocol, number> = {
+  ssh: 22,
+  sftp: 22,
+  rdp: 3389,
+  vnc: 5900,
+  telnet: 23,
+  serial: 0,
+  wsl: 0,
+};
 
 /** Same rules as `AuthMethod::allowed_for` in src-tauri/src/db/models.rs. */
 export const AUTH_METHODS: Record<Protocol, AuthMethod[]> = {
@@ -163,6 +194,10 @@ export const AUTH_METHODS: Record<Protocol, AuthMethod[]> = {
   sftp: ["password", "key", "agent", "smartcard"],
   rdp: ["password", "smartcard", "none"],
   vnc: ["password", "none"],
+  // These sign in inside the terminal, if at all.
+  telnet: ["none"],
+  serial: ["none"],
+  wsl: ["none"],
 };
 
 /** Mirrors `ssh::client::NegotiatedAlgorithms`. */
@@ -445,6 +480,15 @@ export const ipc = {
   /** Starts a session; subscribe with `listenSession(sessionId, …)` first. */
   openSshSession: (sessionId: string, connectionId: string, cols: number, rows: number, secret: string | null) =>
     invoke<null>("open_ssh_session", { sessionId, connectionId, cols, rows, secret }),
+  /** Starts a Telnet, serial or WSL session; subscribe with `listenSession(sessionId, …)` first. */
+  openTerminalSession: (sessionId: string, connectionId: string, cols: number, rows: number) =>
+    invoke<null>("open_terminal_session", { sessionId, connectionId, cols, rows }),
+  /** Sends a break on a Telnet or serial session. */
+  sessionBreak: (sessionId: string) => invoke<null>("session_break", { sessionId }),
+  /** This computer's serial ports. */
+  listSerialPorts: () => invoke<string[]>("list_serial_ports"),
+  /** The installed WSL distributions (none elsewhere than on Windows). */
+  listWslDistributions: () => invoke<string[]>("list_wsl_distributions"),
   /** Starts an RDP session; subscribe with `listenSession(sessionId, …)` first. Frames arrive on
    * `frames` as binary messages (see src-tauri/src/rdp/frames.rs). `username`, typed at the
    * prompt, replaces the saved one for this session. */

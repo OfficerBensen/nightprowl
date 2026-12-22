@@ -28,8 +28,14 @@ interface Drop extends Place {
 /** Key of the group that holds connections outside any folder. */
 const UNGROUPED = "";
 
-/** Legacy means weak SSH algorithms, or, for VNC, that unencrypted VNC is allowed. */
+/** Legacy means weak SSH algorithms, or, for VNC, that unencrypted VNC is allowed. Telnet is never encrypted by itself. */
 function profileBadge(c: Connection): ReactNode {
+  if (c.protocol === "telnet" && !c.jumpHostId)
+    return (
+      <span className="badge badge-legacy" title="Telnet is not encrypted">
+        PLAIN
+      </span>
+    );
   if (c.cryptoProfile === "fips") return <span className="badge badge-fips">FIPS</span>;
   if (c.cryptoProfile !== "legacy") return null;
   return c.protocol === "vnc" ? (
