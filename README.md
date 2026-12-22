@@ -90,17 +90,17 @@ Each SSH connection picks a profile:
 
 ## Install
 
-The current version is **0.5.0** ([release notes](https://github.com/OfficerBensen/nightprowl/releases/tag/v0.5.0)). Download an installer:
+The current version is **0.6.0** ([release notes](https://github.com/OfficerBensen/nightprowl/releases/tag/v0.6.0)). Download an installer:
 
 | Platform | File |
 | --- | --- |
-| Windows (x64) | [`Nightprowl_0.5.0_x64-setup.exe`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.5.0/Nightprowl_0.5.0_x64-setup.exe) (per-user, recommended) or [`Nightprowl_0.5.0_x64_en-US.msi`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.5.0/Nightprowl_0.5.0_x64_en-US.msi), or the portable [`Nightprowl_0.5.0_x64-portable.zip`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.5.0/Nightprowl_0.5.0_x64-portable.zip) (no install) |
-| Linux (x64) | [`.deb`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.5.0/Nightprowl_0.5.0_amd64.deb) (Debian, Ubuntu), [`.rpm`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.5.0/Nightprowl-0.5.0-1.x86_64.rpm) (Fedora, openSUSE, RHEL 10 with EPEL) or [`.AppImage`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.5.0/Nightprowl_0.5.0_amd64.AppImage) (other distros with glibc 2.35 or newer) |
-| macOS (Apple silicon and Intel) | [`Nightprowl_0.5.0_universal.dmg`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.5.0/Nightprowl_0.5.0_universal.dmg) |
+| Windows (x64) | [`Nightprowl_0.6.0_x64-setup.exe`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.6.0/Nightprowl_0.6.0_x64-setup.exe) (per-user, recommended) or [`Nightprowl_0.6.0_x64_en-US.msi`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.6.0/Nightprowl_0.6.0_x64_en-US.msi), or the portable [`Nightprowl_0.6.0_x64-portable.zip`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.6.0/Nightprowl_0.6.0_x64-portable.zip) (no install) |
+| Linux (x64) | [`.deb`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.6.0/Nightprowl_0.6.0_amd64.deb) (Debian, Ubuntu), [`.rpm`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.6.0/Nightprowl-0.6.0-1.x86_64.rpm) (Fedora, openSUSE, RHEL 10 with EPEL) or [`.AppImage`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.6.0/Nightprowl_0.6.0_amd64.AppImage) (other distros with glibc 2.35 or newer) |
+| macOS (Apple silicon and Intel) | [`Nightprowl_0.6.0_universal.dmg`](https://github.com/OfficerBensen/nightprowl/releases/download/v0.6.0/Nightprowl_0.6.0_universal.dmg) |
 
 The Windows installers include VcXsrv for SSH X11 forwarding, so no separate X server is needed. The portable zip needs no install: unzip it anywhere and run `nightprowl.exe`, keeping the `vcxsrv` folder next to it. It needs the WebView2 runtime (part of Windows 11 and current Windows 10), and saved connections and passwords stay in the Windows profile of the PC it runs on, not in the folder. Each release also has `SHA256SUMS` files for checking the downloads. Older versions are on the [releases page](https://github.com/OfficerBensen/nightprowl/releases).
 
-The 0.5.0 installers are **unsigned** (later releases are signed once the signing secrets are set up; see [Code signing](#code-signing)):
+The 0.6.0 installers are **unsigned** (later releases are signed once the signing secrets are set up; see [Code signing](#code-signing)):
 - **Windows**: SmartScreen warns the first time; choose "More info" → "Run anyway".
 - **macOS**: Gatekeeper blocks the app the first time; right-click it in Finder and choose Open.
 - **Linux**: serial ports need your user in the group that owns them (`dialout` on Debian, Ubuntu and Fedora, `uucp` on Arch), for example `sudo usermod -aG dialout $USER`, then sign in again.
@@ -110,10 +110,10 @@ The 0.5.0 installers are **unsigned** (later releases are signed once the signin
   ```sh
   sudo dnf install toolbox
   toolbox create --distro fedora --release 44 nightprowl
-  toolbox run --container nightprowl sudo dnf install ~/Downloads/Nightprowl-0.5.0-1.x86_64.rpm
+  toolbox run --container nightprowl sudo dnf install ~/Downloads/Nightprowl-0.6.0-1.x86_64.rpm
   toolbox run --container nightprowl nightprowl
   ```
-- **SUSE** (SLES 15 SP7): `sudo zypper install ./Nightprowl-0.5.0-1.x86_64.rpm`, from the folder you downloaded it to.
+- **SUSE** (SLES 15 SP7): `sudo zypper install ./Nightprowl-0.6.0-1.x86_64.rpm`, from the folder you downloaded it to.
 
 Or build from source (below).
 

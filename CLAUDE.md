@@ -201,3 +201,9 @@ All of these shipped in 0.3.0.
 \## Release 0.5.0 — done
 
 \- \[x] Telnet, serial port and WSL connections
+
+\## Release 0.6.0 — done
+
+\- \[x] Local shell connections (PowerShell, Command Prompt, the user's own shell)
+
+\- \[x] Settings dialog, recent connections on the start page, Import/Export in the sidebar, adding a host from Quick connect

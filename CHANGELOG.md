@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
 **Before you upgrade:** the first start upgrades the saved-connections database, and this cannot be undone. Version 0.5.0 and older cannot open an upgraded database. If you may want to go back, close Nightprowl and back up its data folder first (on Windows, `%APPDATA%\dev.nightprowl.app`).
 
 ### Added
