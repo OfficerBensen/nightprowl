@@ -6,7 +6,7 @@
 
 A cross-platform desktop remote-connection manager (Windows, Linux, macOS) built with Tauri 2 and Rust.
 
-It saves connections, opens many sessions at once in tabs, and supports SSH, SFTP file transfer, RDP and VNC.
+It saves connections, opens many sessions at once in tabs, and supports SSH, SFTP file transfer, RDP, VNC, Telnet, serial ports and WSL shells (Windows).
 
 Single user, local only. No cloud sync, no telemetry.
 
@@ -30,6 +30,8 @@ Single user, local only. No cloud sync, no telemetry.
 
 \- RDP: IronRDP. VNC: our own RFB client in vnc/ (no crate offered VeNCrypt with our certificate policy); flate2 for ZRLE, des for VNC auth
 
+\- Serial: serial2-tokio (no libudev, unlike serialport). WSL: portable-pty (Windows only, for ConPTY, whose API needs unsafe code). Telnet: our own client in telnet/
+
 \- Smart cards: cryptoki (PKCS#11) for SSH keys on CAC/PIV cards; pcsc + ironrdp-rdpdr for RDP smart-card redirection
 
 
@@ -49,6 +51,8 @@ Single user, local only. No cloud sync, no telemetry.
 \- Host key verification with a known\_hosts store and a clear first-connect / key-changed prompt
 
 \- Smart cards: SSH login with the card's PIV Authentication key; RDP smart-card redirection so the remote Windows session sees the local reader
+
+\- Telnet (unencrypted, with a warning; optional SSH tunnel), serial ports and WSL shells in the same terminal tabs
 
 \- SSH X11 forwarding, per connection and off by default (ssh/x11.rs): OpenSSH-style fake cookie, swapped for the real Xauthority cookie on the local side; turned off on import. Windows builds bundle VcXsrv (ssh/xserver.rs, fetched by scripts/fetch-vcxsrv.ps1 into src-tauri/vendor/), started on first use when DISPLAY is unset with a random -auth cookie, never -ac
 
@@ -111,12 +115,16 @@ Show the negotiated algorithms in the session tab's info panel.
 \- SFTP operations run on a separate SSH channel so transfers never block the terminal.
 - SSH jump hosts (ProxyJump): an SSH/SFTP connection's jump_host_id names another saved SSH connection, which may have its own (repo::jump_chain refuses loops and more than 8 hops; deleting a jump host or making it non-SSH lets its users connect directly; import relinks them by export id). Each hop is a full SSH connection inside a direct-tcpip channel of the one before (ssh/client.rs, session/mod.rs), with its own crypto profile, host-key check (the prompt names the jump host) and auth with its own stored secret. A missing or rejected hop secret is asked for mid-connection (session:{id}:secret, answer_secret) and goes straight back to the backend; the frontend keeps none. Hop errors use kind "jump_host" so the tab never asks for the target's password instead. VNC connections use jump_host_id as their SSH tunnel (see below); RDP connects directly.
 - SSH port forwards (db port_forwards table, ssh/forward.rs, ssh/socks.rs): saved per SSH/SFTP connection, started once the session is authenticated and stopped with it (dropping `Forwards` aborts the listeners). Local and SOCKS listen here (loopback by default; other addresses warn in the editor) and open direct-tcpip channels; SOCKS is SOCKS5 no-auth CONNECT only. Remote forwards are asked for with tcpip-forward, and ClientHandler accepts forwarded-tcpip channels only for a forward in `RemoteRoutes` (jump hosts' handlers have none). A forward that fails is reported in the Connected status and the terminal; the session goes on. At most 256 connections per forward. Traffic is never logged. Import keeps forwards but turns them off.
-- VNC over SSH: a VNC connection's jump_host_id names the SSH connection to tunnel through (its own jump hosts included). session::Tunnel opens the hops (shared with SSH sessions, prompts and all), and vnc::open_stream opens the VNC connection as a direct-tcpip channel from the last one instead of TCP. The VNC security rules do not change (plain VNC still needs "Allow unencrypted"); VncInfo.tunnel lists the hops, so the tab and pop-out show "SSH tunnel" rather than "Not encrypted". The VNC integration test reaches the VNC container from the SSH container over a shared Docker network.
+- VNC over SSH: a VNC connection's jump_host_id names the SSH connection to tunnel through (its own jump hosts included). session::Tunnel opens the hops (shared with SSH sessions, prompts and all), and net::open_stream opens the VNC connection as a direct-tcpip channel from the last one instead of TCP. The VNC security rules do not change (plain VNC still needs "Allow unencrypted"); VncInfo.tunnel lists the hops, so the tab and pop-out show "SSH tunnel" rather than "Not encrypted". The VNC integration test reaches the VNC container from the SSH container over a shared Docker network.
 
 \- All Tauri commands return Result<T, AppError> with a serializable error type; no unwrap/expect outside tests.
 
-\- Modules: db/, secrets/, ssh/, sftp/, session/, rdp/, vnc/, smartcard/, commands/.
+\- Modules: db/, secrets/, ssh/, sftp/, session/, rdp/, vnc/, telnet/, smartcard/, commands/; net.rs, serial.rs, wsl.rs.
 - Smart cards (smartcard/): the PKCS#11 module path is an app setting (db/settings.rs, app_settings table), set only from the Smart cards dialog and never imported, because loading a module runs its code; empty means auto-detect OpenSC/ActivClient. The PIN is used once for C_Login and zeroized; the logged-in PKCS#11 session is the "card session". A watcher thread closes it when the card is removed, and lock_smart_cards (the app lock) logs out of all cards.
+- Telnet, serial and WSL (telnet/, serial.rs, wsl.rs; Control::Terminal in session/mod.rs, open_terminal_session): the same events, input and resize commands as SSH, auth method `none`, no stored secret; sign-in happens in the terminal. `host` holds the serial port or the distribution (empty: the default one) and `port` is 0 for those two; db/models.rs checks both strictly (COMn or /dev/...; letters, digits, dot, dash, underscore), because they become a device path and wsl.exe arguments. Never add a saved command to run.
+- Telnet (telnet/protocol.rs has no I/O): never starts a negotiation, answers only changes, refuses unknown options. The server not echoing means local echo, and line editing here until it suppresses go-ahead; the line buffer is zeroized. jump_host_id is its SSH tunnel, opened like VNC's (net::open_stream is shared). Always a "Not encrypted" badge unless tunnelled to loopback; `badge-plain` keeps it visible in narrow panes.
+- Serial: writes and breaks are queued beside reading, since flow control can hold them back. An unplugged adapter is `connection_lost`; a port that cannot be opened is `port_unavailable`, which reconnecting retries like `network`. A port opens only once, so no split panes.
+- WSL: wsl.exe by its full System32 path in a ConPTY. ConPTY asks for the cursor position before it shows anything, so `connected` is sent before the first output and xterm.js answers; tests must answer themselves. Exit codes above 255 are wsl.exe's own failure. Offered in the editor only on Windows.
 - Shared clipboard (clipboard.rs, arboard; rdp/clipboard.rs over CLIPRDR; ServerCutText/ClientCutText in vnc/): text only, per connection (shared_clipboard, off by default, turned off on import). The backend reads and writes the OS clipboard itself; clipboard text never reaches the frontend or the logs, and copies it keeps are zeroized. Remote to local whenever the server announces a copy; local to remote only when the desktop gets focus (desktop_clipboard_sync).
 - Automatic reconnect (src/lib/reconnect.ts): a connected session whose network goes away fails with error kind `connection_lost` (ssh/client.rs SessionError::after_connect / connection_lost): SSH when the channel vanishes without a close or exit status, or a write fails; RDP/VNC on a network error once active, or VNC when its SSH tunnel died. Only that kind starts the countdown (5, 10, 20, 30, 30 s); a `network` failure while reconnecting retries, anything else stops. Tabs only, not pop-out windows; no secret is kept for it.
 - Terminal extras: split panes (src/lib/layout.ts): App keeps sessions in one flat list and tabs as pages holding a layout tree; panes are placed with absolute CSS from that tree so splitting or closing a pane never remounts another's TerminalTab. Splits open another session of the same connection. Broadcast (src/lib/broadcast.ts): an in-memory group of terminal ids; a connected member's typing goes to every member's own send, never logged or saved. Snippets (db/snippets.rs, migration 0012, src/lib/snippets.ts): plain text in SQLite, typed through term.paste so they follow broadcast; not exported, never logged.
@@ -186,3 +194,8 @@ All of these shipped in 0.3.0.
 \- \[x] Terminal extras: split panes, type into several SSH tabs at once, saved command snippets
 
 \- \[x] Quick connect: Ctrl+K box that searches saved connections and opens one
+
+
+\## Unreleased
+
+\- \[x] Telnet, serial port and WSL connections

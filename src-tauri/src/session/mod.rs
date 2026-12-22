@@ -6,7 +6,10 @@
 //! - `session:{id}:hostkey` — `HostKeyRequest`, answered with `answer_host_key`
 //! - `session:{id}:secret`  — `SecretRequest`: a jump host needs a password, passphrase or
 //!   PIN; answered with `answer_secret` (the secret goes straight back, nothing keeps it)
-//! - `session:{id}:data`    — terminal output as a UTF-8 string (SSH)
+//! - `session:{id}:data`    — terminal output as a UTF-8 string
+//!
+//! Telnet, serial and WSL terminals (see telnet/, serial.rs, wsl.rs) use the same events
+//! and commands as SSH ones.
 //!
 //! RDP and VNC sessions (see rdp/, vnc/) use the same status and host-key events (the
 //! "host key" is the server's TLS certificate); their frames go over a Tauri channel
@@ -19,7 +22,7 @@
 
 #[cfg(test)]
 pub(crate) mod integration;
-mod utf8;
+pub(crate) mod utf8;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -33,9 +36,10 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::db::Db;
-use crate::db::models::{AuthMethod, Connection};
+use crate::db::models::{AuthMethod, Connection, Protocol};
 use crate::error::{AppError, AppResult};
 use crate::rdp::{self, RdpCmd, RdpInfo, RdpParams, input::InputEvent};
+use crate::serial;
 use crate::smartcard::{self, CardManager};
 use crate::ssh::client::{
     self, CardAuth, ClientHandler, HostKeyGate, NegotiatedAlgorithms, SessionError,
@@ -43,7 +47,9 @@ use crate::ssh::client::{
 use crate::ssh::forward::{self, ForwardStatus, RemoteRoutes};
 use crate::ssh::x11::{self, X11Forward};
 use crate::ssh::xserver::BundledXServer;
+use crate::telnet;
 use crate::vnc::{self, VncCmd, VncInfo, VncParams};
+use crate::wsl;
 use utf8::Utf8Decoder;
 
 /// Where session events go. Implemented by the Tauri app handle; tests can capture.
@@ -76,7 +82,7 @@ pub enum SessionStatus {
         rdp: Option<Box<RdpInfo>>,
         /// VNC only.
         vnc: Option<Box<VncInfo>>,
-        /// SSH only: the jump hosts on the way, outermost first.
+        /// SSH and Telnet: the jump hosts on the way, outermost first.
         #[serde(skip_serializing_if = "Vec::is_empty", default)]
         jump_hosts: Vec<JumpHostInfo>,
         /// SSH only: the connection's port forwards and whether each one started.
@@ -90,6 +96,19 @@ pub enum SessionStatus {
     Error {
         error: SessionError,
     },
+}
+
+impl SessionStatus {
+    /// Connected, for a terminal with nothing negotiated to show (Telnet, serial, WSL).
+    pub(crate) fn terminal_connected(jump_hosts: Vec<JumpHostInfo>) -> Self {
+        SessionStatus::Connected {
+            algorithms: None,
+            rdp: None,
+            vnc: None,
+            jump_hosts,
+            forwards: Vec::new(),
+        }
+    }
 }
 
 /// A jump host the session went through, for the info panel.
@@ -115,10 +134,21 @@ pub struct SecretRequest {
     pub message: Option<String>,
 }
 
-enum SessionCmd {
+pub(crate) enum SessionCmd {
     Input(Vec<u8>),
-    Resize { cols: u32, rows: u32 },
+    Resize {
+        cols: u32,
+        rows: u32,
+    },
+    /// Telnet and serial: send a break (network gear's way into its boot loader).
+    Break,
     Close,
+}
+
+/// Waits for the user to close a session that is still connecting; anything typed until
+/// then is dropped.
+pub(crate) async fn closed_early(rx: &mut mpsc::UnboundedReceiver<SessionCmd>) {
+    while !matches!(rx.recv().await, Some(SessionCmd::Close) | None) {}
 }
 
 /// The answer to `attach_desktop`, per protocol.
@@ -144,6 +174,11 @@ enum Control {
         tx: mpsc::UnboundedSender<SessionCmd>,
         handle: HandleSlot,
         sftp: SftpSlot,
+    },
+    /// Telnet, serial or WSL.
+    Terminal {
+        tx: mpsc::UnboundedSender<SessionCmd>,
+        protocol: Protocol,
     },
     Rdp {
         tx: mpsc::UnboundedSender<RdpCmd>,
@@ -274,6 +309,45 @@ impl SessionManager {
         Ok(())
     }
 
+    /// Registers a Telnet, serial or WSL session and starts its task; like `open_ssh`.
+    pub fn open_terminal(
+        self: &Arc<Self>,
+        events: Arc<dyn EventSink>,
+        db: Arc<Db>,
+        mut params: OpenParams,
+    ) -> AppResult<()> {
+        let protocol = params.connection.protocol;
+        if !matches!(
+            protocol,
+            Protocol::Telnet | Protocol::Serial | Protocol::Wsl
+        ) {
+            return Err(AppError::InvalidInput(format!(
+                "{} connections cannot open a plain terminal",
+                protocol.as_str()
+            )));
+        }
+        (params.cols, params.rows) = clamp_size(params.cols, params.rows);
+        // A Telnet connection's SSH tunnel may sign in with a smart card.
+        let cards = CardAuth {
+            manager: self.cards.clone(),
+            module: smartcard::module_path(&db)?.0,
+        };
+        let id = params.id;
+        let (tx, rx) = mpsc::unbounded_channel();
+        let (host_key, secret) = self.register(id, Control::Terminal { tx, protocol })?;
+        let manager = Arc::clone(self);
+        tauri::async_runtime::spawn(async move {
+            let emit = Arc::new(Emitter { events, id });
+            match protocol {
+                Protocol::Serial => serial::run(emit, params, rx).await,
+                Protocol::Wsl => wsl::run(emit, params, rx).await,
+                _ => telnet::run(emit, db, params, rx, Replies { host_key, secret }, cards).await,
+            }
+            manager.remove(id);
+        });
+        Ok(())
+    }
+
     /// Registers an RDP session and starts its task; like `open_ssh`.
     pub fn open_rdp(
         self: &Arc<Self>,
@@ -354,7 +428,9 @@ impl SessionManager {
                     .map_err(|_| ended())?;
                 Ok(AttachReply::Vnc(rx))
             }
-            Control::Ssh { .. } => Err(AppError::InvalidInput("not a desktop session".into())),
+            Control::Ssh { .. } | Control::Terminal { .. } => {
+                Err(AppError::InvalidInput("not a desktop session".into()))
+            }
         }
     }
 
@@ -368,7 +444,7 @@ impl SessionManager {
         let sent = match &entry.control {
             Control::Rdp { tx } => tx.send(RdpCmd::ClipboardSync).is_ok(),
             Control::Vnc { tx } => tx.send(VncCmd::ClipboardSync).is_ok(),
-            Control::Ssh { .. } => {
+            Control::Ssh { .. } | Control::Terminal { .. } => {
                 return Err(AppError::InvalidInput("not a desktop session".into()));
             }
         };
@@ -416,7 +492,7 @@ impl SessionManager {
         let entry = map
             .get(&id)
             .ok_or_else(|| AppError::NotFound(format!("session {id}")))?;
-        let Control::Ssh { tx, .. } = &entry.control else {
+        let (Control::Ssh { tx, .. } | Control::Terminal { tx, .. }) = &entry.control else {
             return Err(AppError::InvalidInput("not a terminal session".into()));
         };
         tx.send(cmd)
@@ -432,6 +508,26 @@ impl SessionManager {
         self.send(id, SessionCmd::Resize { cols, rows })
     }
 
+    /// Sends a break on a Telnet or serial session.
+    pub fn send_break(&self, id: Uuid) -> AppResult<()> {
+        let supported = {
+            let map = self.sessions.lock().map_err(|_| lock_err())?;
+            matches!(
+                map.get(&id).map(|e| &e.control),
+                None | Some(Control::Terminal {
+                    protocol: Protocol::Telnet | Protocol::Serial,
+                    ..
+                })
+            )
+        };
+        if !supported {
+            return Err(AppError::InvalidInput(
+                "only Telnet and serial sessions can send a break".into(),
+            ));
+        }
+        self.send(id, SessionCmd::Break)
+    }
+
     /// Closes the session. Succeeds if it has already ended.
     pub fn close(&self, id: Uuid) -> AppResult<()> {
         let map = self.sessions.lock().map_err(|_| lock_err())?;
@@ -444,7 +540,7 @@ impl SessionManager {
                 reply.take();
             }
             match &entry.control {
-                Control::Ssh { tx, .. } => {
+                Control::Ssh { tx, .. } | Control::Terminal { tx, .. } => {
                     let _ = tx.send(SessionCmd::Close);
                 }
                 Control::Rdp { tx } => {
@@ -537,6 +633,11 @@ pub(crate) struct Emitter {
 }
 
 impl Emitter {
+    #[cfg(all(test, unix))]
+    pub(crate) fn new(events: Arc<dyn EventSink>, id: Uuid) -> Self {
+        Emitter { events, id }
+    }
+
     pub(crate) fn status(&self, status: &SessionStatus) {
         match serde_json::to_value(status) {
             Ok(v) => self.events.emit(&format!("session:{}:status", self.id), v),
@@ -544,7 +645,7 @@ impl Emitter {
         }
     }
 
-    fn data(&self, text: String) {
+    pub(crate) fn data(&self, text: String) {
         if !text.is_empty() {
             self.events.emit(
                 &format!("session:{}:data", self.id),
@@ -879,15 +980,6 @@ async fn run_ssh(
             .map_err(|e| SessionError::new("protocol", format!("could not start a shell: {e}")))?;
         Ok::<_, SessionError>((connected, channel, x11_note))
     };
-    let early_close = async {
-        loop {
-            match rx.recv().await {
-                Some(SessionCmd::Close) | None => break,
-                // Input and resizes before the shell is up are dropped.
-                Some(_) => {}
-            }
-        }
-    };
     let (connected, mut channel) = tokio::select! {
         r = connect => match r {
             Ok((connected, channel, note)) => {
@@ -896,7 +988,7 @@ async fn run_ssh(
             }
             Err(e) => { emit.fail(e); return; }
         },
-        () = early_close => {
+        () = closed_early(&mut rx) => {
             tracing::info!(session = %id, "ssh connect cancelled");
             emit.status(&SessionStatus::Closed { exit_status: None });
             return;
@@ -972,6 +1064,8 @@ async fn run_ssh(
                 Some(SessionCmd::Resize { cols, rows }) => {
                     let _ = channel.window_change(cols, rows, 0, 0).await;
                 }
+                // Refused by send_break.
+                Some(SessionCmd::Break) => {}
                 Some(SessionCmd::Close) | None => {
                     let _ = channel.close().await;
                     break;

@@ -1,7 +1,7 @@
 [package]
 name = "nightprowl"
 version = "0.4.0"
-description = "Cross-platform remote-connection manager (SSH, SFTP, RDP, VNC)"
+description = "Cross-platform remote-connection manager (SSH, SFTP, RDP, VNC, Telnet, serial, WSL)"
 license = "MIT OR Apache-2.0"
 edition = "2024"
 rust-version = "1.94"
@@ -73,6 +73,9 @@ pcsc = "2.9"
 # clipboard-win (Windows), x11rb (Linux: X11, and XWayland under Wayland) and the objc2
 # AppKit bindings Tauri already uses (macOS).
 arboard = { version = "3.7", default-features = false }
+# Serial ports, async on tokio; pulls in only serial2 (serialport would need libudev on
+# Linux, for builds and installs alike).
+serial2-tokio = "0.1.28"
 
 [lints.rust]
 unsafe_code = "forbid"
@@ -93,3 +96,12 @@ strip = true
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+[target."cfg(windows)".dependencies]
+# WSL terminals: wsl.exe in a Windows pseudoconsole, whose API needs unsafe code. From
+# WezTerm; pulls in filedescriptor, shared_library, downcast-rs, shell-words and winreg.
+portable-pty = "0.9"
+
+[target."cfg(unix)".dev-dependencies]
+# SerialPort::pair, a pseudoterminal pair that stands in for a serial cable in tests.
+serial2-tokio = { version = "0.1.28", features = ["unix"] }

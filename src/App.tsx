@@ -18,7 +18,7 @@ import { QuickConnect } from "./components/QuickConnect";
 import { fontSizeKey, stepFontSize } from "./lib/appearance";
 import { useBroadcast } from "./lib/broadcast";
 import { moveInList, type Place } from "./lib/connectionOrder";
-import { noteConnectionOpened } from "./lib/connectionSearch";
+import { fullTarget, noteConnectionOpened } from "./lib/connectionSearch";
 import { SIDEBAR_MIN, clampSidebar, loadSidebarWidth, saveSidebarWidth, sidebarMax } from "./lib/sidebarWidth";
 import { errorMessage, ipc, type AppInfo, type AvailableUpdate, type Connection, type Folder, type SessionState } from "./lib/ipc";
 import {
@@ -585,10 +585,7 @@ export default function App() {
             const live = (t: SessionTab) => connections.find((c) => c.id === t.connection.id) ?? t.connection;
             const focused = members.find((t) => t.tabId === page.focus) ?? members[0];
             const label = members.map((t) => live(t).name).join(" | ");
-            const target = (t: SessionTab) => {
-              const c = live(t);
-              return `${c.username ? `${c.username}@` : ""}${c.host}:${c.port}`;
-            };
+            const target = (t: SessionTab) => fullTarget(live(t));
             const broadcasting = members.some((t) => broadcast.has(t.tabId));
             const stateWord = STATE_WORDS[focused?.state ?? "closed"];
             return (
@@ -823,7 +820,7 @@ function Welcome({ onNewConnection }: { onNewConnection: () => void }) {
         <li>In a terminal, Ctrl+Shift+C copies the selection and Ctrl+Shift+V pastes. Ctrl+click opens a link.</li>
         <li>Split a terminal with Alt+Shift+Plus or Alt+Shift+Minus; Broadcast (Ctrl+Shift+B) types into several at once; Ctrl+Shift+S types a saved snippet.</li>
         <li>Files opens an SFTP browser on the same SSH connection; transfers show in the bar below.</li>
-        <li>SSH, SFTP, RDP and VNC. Smart cards (CAC/PIV) work for SSH sign-in and RDP redirection.</li>
+        <li>SSH, SFTP, RDP, VNC, Telnet, serial ports and WSL. Smart cards (CAC/PIV) work for SSH sign-in and RDP redirection.</li>
       </ul>
     </div>
   );

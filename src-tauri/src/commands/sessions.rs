@@ -1,4 +1,4 @@
-//! Session commands (SSH terminals, RDP and VNC desktops). Output and status flow back
+//! Session commands (SSH, Telnet, serial and WSL terminals, RDP and VNC desktops). Output and status flow back
 //! as events (see session/); desktop frames come back over the channel passed to
 //! `open_rdp_session` / `open_vnc_session`.
 
@@ -75,7 +75,56 @@ pub async fn open_ssh_session(
     )
 }
 
-/// The jump hosts (or a VNC connection's SSH tunnel) in front of `connection`, outermost
+/// Starts a Telnet, serial or WSL terminal session for a saved connection; like
+/// `open_ssh_session`, but the device or shell does its own sign-in in the terminal.
+#[tauri::command]
+pub async fn open_terminal_session(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: String,
+    connection_id: String,
+    cols: u32,
+    rows: u32,
+) -> AppResult<()> {
+    let id = parse_id(&session_id)?;
+    let connection = repo::get_connection(&*state.db.lock()?, &connection_id)?;
+    let jump_hosts = jump_hops(&state, &connection)?;
+    state.sessions.open_terminal(
+        Arc::new(app),
+        state.db.clone(),
+        OpenParams {
+            id,
+            connection,
+            secret: None,
+            cols,
+            rows,
+            jump_hosts,
+        },
+    )
+}
+
+/// Sends a break on a Telnet or serial session.
+#[tauri::command]
+pub fn session_break(state: State<'_, AppState>, session_id: String) -> AppResult<()> {
+    state.sessions.send_break(parse_id(&session_id)?)
+}
+
+/// This computer's serial ports, to suggest in the connection editor.
+#[tauri::command]
+pub async fn list_serial_ports() -> AppResult<Vec<String>> {
+    tauri::async_runtime::spawn_blocking(crate::serial::list_ports)
+        .await
+        .map_err(|e| AppError::Internal(format!("could not list serial ports: {e}")))
+}
+
+/// The installed WSL distributions, to suggest in the connection editor (none elsewhere
+/// than on Windows).
+#[tauri::command]
+pub async fn list_wsl_distributions() -> AppResult<Vec<String>> {
+    Ok(crate::wsl::list_distributions().await)
+}
+
+/// The jump hosts (or a VNC or Telnet connection's SSH tunnel) in front of `connection`, outermost
 /// first. Each signs in with its own stored secret; a missing one is asked for during the
 /// connection (`answer_secret`).
 fn jump_hops(state: &AppState, connection: &Connection) -> AppResult<Vec<JumpHop>> {

@@ -1,6 +1,6 @@
 ---
 name: Nightprowl
-description: A local-only remote-connection manager for SSH, SFTP, RDP and VNC, built for an all-day shift.
+description: A local-only remote-connection manager for SSH, SFTP, RDP, VNC, Telnet, serial and WSL, built for an all-day shift.
 colors:
   accent-amber: "#ffc430"
   accent-amber-hover: "#ffd05a"
@@ -268,7 +268,7 @@ Amber (#ffc430, default, the logo's eyes), Orange (#ff8a3d), Rose (#f2617a), Vio
 
 ### Status
 - **Connected Green** (#4fd18b on #1d3328; #15703d on #e2f4ea in light palettes): connected dot (with a soft glow), FIPS badge, SFTP tag, finished transfers.
-- **Warning Orange** (#ffb347 on #2a1f14, border #5c3f22): warnings, legacy and "Not encrypted" badges, VNC tag, the reconnect countdown, connecting dots.
+- **Warning Orange** (#ffb347 on #2a1f14, border #5c3f22): warnings, legacy and "Not encrypted" badges, VNC and Telnet tags, the reconnect countdown, connecting dots.
 - **Danger Red** (#ff6b6b, fill #3a1a1d, text #ffb3b3): errors, danger buttons and the border and title of a danger dialog.
 - **Signal Blue** (#7fb4ff on #1e2a3d): SSH tag, symlinks.
 - **Broadcast Violet** (#c3a3ff on #2c2140): RDP tag, and the broadcast banner, tab icon and 2px terminal frame.
@@ -377,7 +377,7 @@ The tab bar is a strip of bordered cells (36px tall, at most 220px wide) with a 
 Each row is a protocol tag, the name with a muted host line beneath, and a "go" glyph that appears in accent on hover or selection. Folder headings are uppercase muted group headings with a caret and count.
 
 ### Protocol tags and badges
-Small 700-weight pills on a tinted fill: SSH blue, SFTP green, RDP violet, VNC orange. Security badges (FIPS green; Legacy, No NLA, Not encrypted in orange) are the same shape, uppercase.
+Small 700-weight pills on a tinted fill: SSH blue, SFTP and WSL green, RDP and serial violet, VNC and Telnet orange. Security badges (FIPS green; Legacy, No NLA, Not encrypted in orange) are the same shape, uppercase.
 
 ### Banners
 Full-width strips under the session bar with tinted fill and a bottom border in the same hue: warnings and the reconnect countdown in orange, broadcast in violet, each with its text first and a small button at the end.

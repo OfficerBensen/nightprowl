@@ -36,7 +36,7 @@ impl Capture {
             .collect()
     }
 
-    fn output(&self) -> String {
+    pub(crate) fn output(&self) -> String {
         self.events
             .lock()
             .unwrap()
@@ -89,6 +89,7 @@ pub(crate) fn connection(profile: CryptoProfile) -> Connection {
         desktop_scaling: crate::db::models::DesktopScaling::Fit,
         jump_host_id: None,
         port_forwards: Vec::new(),
+        serial: crate::db::models::SerialSettings::default(),
         has_secret: true,
         created_at: 0,
         updated_at: 0,
@@ -811,4 +812,48 @@ async fn integration_port_forwards() {
             .await
             .is_err()
     );
+}
+
+/// Telnet inside an SSH tunnel. The container has no Telnet server, but its SSH server on
+/// port 22 greets with a banner, which only the far end of the tunnel can reach.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the OpenSSH test container (tests/sshd/Dockerfile)"]
+async fn integration_telnet_through_ssh_tunnel() {
+    let manager = Arc::new(SessionManager::default());
+    let capture = Arc::new(Capture::default());
+    let db = Arc::new(Db::open_in_memory().unwrap());
+    let id = Uuid::new_v4();
+    let mut tunnel = connection(CryptoProfile::Modern);
+    tunnel.name = "tunnel".into();
+    let mut target = connection(CryptoProfile::Modern);
+    target.protocol = crate::db::models::Protocol::Telnet;
+    target.port = 22;
+    manager
+        .open_terminal(
+            capture.clone(),
+            db,
+            OpenParams {
+                id,
+                connection: target,
+                secret: None,
+                cols: 80,
+                rows: 24,
+                jump_hosts: vec![super::JumpHop {
+                    connection: tunnel,
+                    secret: Some(Zeroizing::new("nightprowl".into())),
+                }],
+            },
+        )
+        .unwrap();
+    assert!(wait_for(&capture, |c| c.states().contains(&"hostKey".to_owned())).await);
+    manager.answer_host_key(id, true).unwrap();
+    assert!(
+        wait_for(&capture, |c| c.output().starts_with("SSH-2.0-")).await,
+        "{:?} {:?}",
+        capture.states(),
+        capture.output()
+    );
+    assert_eq!(capture.last_status()["jumpHosts"][0]["name"], "tunnel");
+    manager.close(id).unwrap();
+    assert!(wait_for(&capture, |c| c.last_status()["state"] == "closed").await);
 }

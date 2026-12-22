@@ -657,7 +657,7 @@ export function DesktopTab({
         )}
         {info?.vnc && !info.vnc.encrypted && tunnel.length === 0 && (
           <span
-            className="badge badge-warn"
+            className="badge badge-warn badge-plain"
             title="Plain VNC: the session, and the password challenge, cross the network unencrypted"
           >
             Not encrypted

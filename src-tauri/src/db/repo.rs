@@ -7,7 +7,8 @@ use rusqlite::{Connection as SqliteConn, OptionalExtension, Row, params};
 
 use super::models::{
     AuthMethod, Connection, ConnectionInput, CryptoProfile, DesktopScaling, Folder, FolderInput,
-    ForwardKind, MAX_JUMP_HOSTS, PortForward, Protocol, normalize_name,
+    ForwardKind, MAX_JUMP_HOSTS, PortForward, Protocol, SerialFlowControl, SerialParity,
+    SerialSettings, normalize_name,
 };
 use super::{new_id, now};
 use crate::error::{AppError, AppResult};
@@ -115,6 +116,7 @@ pub fn delete_folder(conn: &SqliteConn, id: &str) -> AppResult<()> {
 
 const CONNECTION_COLUMNS: &str = "id, name, protocol, host, port, username, auth_method, \
      key_path, folder_id, notes, crypto_profile, x11_forwarding, shared_clipboard, desktop_scaling, jump_host_id, \
+     serial_baud_rate, serial_data_bits, serial_parity, serial_stop_bits, serial_flow_control, \
      secret_ref, created_at, updated_at";
 
 fn connection_from_row(row: &Row<'_>) -> rusqlite::Result<(Connection, Option<String>)> {
@@ -122,6 +124,8 @@ fn connection_from_row(row: &Row<'_>) -> rusqlite::Result<(Connection, Option<St
     let auth: String = row.get("auth_method")?;
     let profile: String = row.get("crypto_profile")?;
     let scaling: String = row.get("desktop_scaling")?;
+    let parity: String = row.get("serial_parity")?;
+    let flow_control: String = row.get("serial_flow_control")?;
     let secret_ref: Option<String> = row.get("secret_ref")?;
     let to_sql_err = |e: AppError| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
@@ -145,6 +149,13 @@ fn connection_from_row(row: &Row<'_>) -> rusqlite::Result<(Connection, Option<St
             desktop_scaling: DesktopScaling::parse(&scaling).map_err(to_sql_err)?,
             jump_host_id: row.get("jump_host_id")?,
             port_forwards: Vec::new(),
+            serial: SerialSettings {
+                baud_rate: row.get("serial_baud_rate")?,
+                data_bits: row.get("serial_data_bits")?,
+                parity: SerialParity::parse(&parity).map_err(to_sql_err)?,
+                stop_bits: row.get("serial_stop_bits")?,
+                flow_control: SerialFlowControl::parse(&flow_control).map_err(to_sql_err)?,
+            },
             has_secret: secret_ref.is_some(),
             created_at: row.get("created_at")?,
             updated_at: row.get("updated_at")?,
@@ -349,6 +360,7 @@ fn check_jump_host(conn: &SqliteConn, id: &str, input: &ConnectionInput) -> AppR
         desktop_scaling: input.desktop_scaling,
         jump_host_id: input.jump_host_id.clone(),
         port_forwards: Vec::new(),
+        serial: input.serial,
         has_secret: false,
         created_at: 0,
         updated_at: 0,
@@ -447,7 +459,7 @@ pub fn insert_connection(
     conn.execute(
         &format!(
             "INSERT INTO connections ({CONNECTION_COLUMNS}, position) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17, ?18)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?22, ?23)"
         ),
         params![
             id,
@@ -465,6 +477,11 @@ pub fn insert_connection(
             input.shared_clipboard,
             input.desktop_scaling.as_str(),
             input.jump_host_id,
+            input.serial.baud_rate,
+            input.serial.data_bits,
+            input.serial.parity.as_str(),
+            input.serial.stop_bits,
+            input.serial.flow_control.as_str(),
             secret_ref,
             ts,
             end_position(conn, input.folder_id.as_deref())?,
@@ -490,7 +507,9 @@ pub fn update_connection(
          auth_method = ?7, key_path = ?8, folder_id = ?9, notes = ?10, crypto_profile = ?11, \
          x11_forwarding = ?12, shared_clipboard = ?13, desktop_scaling = ?14, jump_host_id = ?15, \
          secret_ref = ?16, updated_at = ?17, \
-         position = CASE WHEN folder_id IS ?9 THEN position ELSE ?18 END WHERE id = ?1",
+         position = CASE WHEN folder_id IS ?9 THEN position ELSE ?18 END, \
+         serial_baud_rate = ?19, serial_data_bits = ?20, serial_parity = ?21, \
+         serial_stop_bits = ?22, serial_flow_control = ?23 WHERE id = ?1",
         params![
             id,
             input.name,
@@ -510,6 +529,11 @@ pub fn update_connection(
             secret_ref,
             now(),
             end_position(conn, input.folder_id.as_deref())?,
+            input.serial.baud_rate,
+            input.serial.data_bits,
+            input.serial.parity.as_str(),
+            input.serial.stop_bits,
+            input.serial.flow_control.as_str(),
         ],
     )?;
     if changed == 0 {
@@ -549,6 +573,39 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn terminal_protocols_round_trip() {
+        use crate::db::models::tests::terminal_input;
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.lock().unwrap();
+        let mut input = terminal_input(Protocol::Serial, "COM3", 0);
+        input.serial = SerialSettings {
+            baud_rate: 115_200,
+            data_bits: 7,
+            parity: SerialParity::Odd,
+            stop_bits: 2,
+            flow_control: SerialFlowControl::XonXoff,
+        };
+        let c = insert_connection(&conn, &new_id(), input.clone(), None).unwrap();
+        assert_eq!(
+            (c.host.as_str(), c.port, c.serial),
+            ("COM3", 0, input.serial)
+        );
+
+        input.serial.baud_rate = 38_400;
+        let c = update_connection(&conn, &c.id, input, None).unwrap();
+        assert_eq!(c.serial.baud_rate, 38_400);
+        assert_eq!(c.serial.flow_control, SerialFlowControl::XonXoff);
+
+        // The same connection turned into another kind drops the line settings.
+        let wsl = terminal_input(Protocol::Wsl, "", 0);
+        let c = update_connection(&conn, &c.id, wsl, None).unwrap();
+        assert_eq!((c.host.as_str(), c.serial), ("", SerialSettings::default()));
+        let telnet = terminal_input(Protocol::Telnet, "sw1", 23);
+        insert_connection(&conn, &new_id(), telnet, None).unwrap();
+        assert_eq!(list_connections(&conn).unwrap().len(), 2);
     }
 
     fn named(conn: &SqliteConn, name: &str, jump: Option<&str>) -> AppResult<Connection> {

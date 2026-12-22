@@ -40,6 +40,7 @@ fn connection() -> Connection {
         desktop_scaling: crate::db::models::DesktopScaling::Fit,
         jump_host_id: None,
         port_forwards: Vec::new(),
+        serial: crate::db::models::SerialSettings::default(),
         has_secret: true,
         created_at: 0,
         updated_at: 0,

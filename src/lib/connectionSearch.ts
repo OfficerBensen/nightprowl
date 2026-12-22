@@ -1,4 +1,4 @@
-import { DEFAULT_PORTS, type Connection } from "./ipc";
+import { DEFAULT_PORTS, type Connection, type SerialSettings } from "./ipc";
 
 /** Every word of the query appears in the name, host, user, protocol, notes or tags. */
 export function matches(c: Connection, q: string): boolean {
@@ -10,10 +10,25 @@ export function matches(c: Connection, q: string): boolean {
     .every((term) => hay.includes(term));
 }
 
-/** user@host, with the port only when it is not the protocol's default. */
+/** A serial line's settings the usual short way: "9600 8N1". */
+export function lineSettings(s: SerialSettings): string {
+  const flow = { none: "", xonxoff: " XON/XOFF", rtscts: " RTS/CTS" }[s.flowControl];
+  return `${s.baudRate} ${s.dataBits}${s.parity.charAt(0).toUpperCase()}${s.stopBits}${flow}`;
+}
+
+/** Where a connection goes, with the port even when it is the default: user@host:22, COM3 · 9600 8N1, or a WSL
+ * distribution. */
+export function fullTarget(c: Connection): string {
+  if (c.protocol === "serial") return `${c.host} · ${lineSettings(c.serial)}`;
+  const user = c.username ? `${c.username}@` : "";
+  if (c.protocol === "wsl") return `${user}${c.host || "default distribution"}`;
+  return `${user}${c.host}:${c.port}`;
+}
+
+/** Like `fullTarget`, with the port only when it is not the protocol's default. */
 export function target(c: Connection): string {
-  const port = c.port !== DEFAULT_PORTS[c.protocol] ? `:${c.port}` : "";
-  return `${c.username ? `${c.username}@` : ""}${c.host}${port}`;
+  if (c.protocol === "serial" || c.protocol === "wsl" || c.port !== DEFAULT_PORTS[c.protocol]) return fullTarget(c);
+  return `${c.username ? `${c.username}@` : ""}${c.host}`;
 }
 
 /** How well the query fits a connection: lower is better. Name matches rank above host matches, which rank above the rest. */

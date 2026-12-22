@@ -6,14 +6,18 @@ mod commands;
 mod db;
 mod error;
 mod github;
+mod net;
 mod rdp;
 mod secrets;
+mod serial;
 mod session;
 mod sftp;
 mod smartcard;
 mod ssh;
+mod telnet;
 mod tls;
 mod vnc;
+mod wsl;
 
 pub use error::AppError;
 
@@ -105,6 +109,10 @@ pub fn run() {
             transfer_cmd::export_connections,
             transfer_cmd::import_connections,
             session_cmd::open_ssh_session,
+            session_cmd::open_terminal_session,
+            session_cmd::session_break,
+            session_cmd::list_serial_ports,
+            session_cmd::list_wsl_distributions,
             session_cmd::open_rdp_session,
             session_cmd::rdp_input,
             session_cmd::rdp_resize,

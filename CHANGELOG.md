@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Telnet connections, for devices that offer nothing better. Telnet is not encrypted, so the editor warns about it, the connection list shows **PLAIN** and the tab **Not encrypted**. A Telnet connection can go through a saved SSH connection (**SSH tunnel** in the editor), like VNC. You sign in at the device's own prompt; nothing is saved. **Break** in the terminal's bar sends a Telnet break.
+- Serial port connections (console cables, USB adapters): pick a port found on this computer or type its name, and set speed, data bits, parity, stop bits and flow control (9600 8N1 by default). **Break** sends a break signal, which many routers and switches need to enter their boot loader. When the adapter is unplugged, the tab reconnects on its own once it is back.
+- WSL connections (Windows only): a shell of an installed Linux distribution, or of the default one, optionally as a chosen Linux user. It starts in that user's home folder.
+- All three work with split panes (except serial ports, which can be open only once), Broadcast, snippets, folders, search, import and export.
+
+### Fixed
+
+- The **Not encrypted** badge of a plain VNC session stays visible in a narrow tab or window. It was hidden below 760 pixels, which the default window size can reach.
+
 ## [0.4.0] - 2026-12-21
 
 ### Added

@@ -4,6 +4,7 @@ import { useModalFocus } from "../lib/modalFocus";
 import {
   AUTH_METHODS,
   DEFAULT_PORTS,
+  DEFAULT_SERIAL,
   errorMessage,
   ipc,
   type AuthMethod,
@@ -15,9 +16,11 @@ import {
   type Protocol,
   isLoopback,
   type SecretUpdate,
+  type SerialSettings,
 } from "../lib/ipc";
 import { ConfirmButton } from "./ConfirmButton";
 import { folderOptions } from "./folders";
+import { LocalTargetInput } from "./LocalTargetInput";
 import { PortForwardsEditor } from "./PortForwardsEditor";
 
 interface Props {
@@ -73,10 +76,11 @@ function toInput(c: Connection | null, folderId: string | null): ConnectionInput
       desktopScaling: "fit",
       jumpHostId: null,
       portForwards: [],
+      serial: DEFAULT_SERIAL,
     };
   }
   const { name, protocol, host, port, username, authMethod, keyPath, folderId: f, tags, notes, cryptoProfile } = c;
-  const { x11Forwarding, sharedClipboard, desktopScaling, jumpHostId, portForwards } = c;
+  const { x11Forwarding, sharedClipboard, desktopScaling, jumpHostId, portForwards, serial } = c;
   return {
     name,
     protocol,
@@ -94,10 +98,19 @@ function toInput(c: Connection | null, folderId: string | null): ConnectionInput
     desktopScaling,
     jumpHostId,
     portForwards,
+    serial,
   };
 }
 
 const isSsh = (p: Protocol) => p === "ssh" || p === "sftp";
+
+/** What the host field holds: a network address, a serial port or a WSL distribution. */
+const targetKind = (p: Protocol) => (p === "serial" || p === "wsl" ? p : "network");
+
+/** WSL exists only on Windows; elsewhere it is offered only for a connection that already uses it. */
+const ON_WINDOWS = navigator.userAgent.includes("Windows");
+
+const BAUD_RATES = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
 
 /** SSH connections that can carry `selfId`: not itself, and not one that already goes through it
  * (which would make a loop). The backend checks this again when saving. */
@@ -135,6 +148,7 @@ function isDirty(
   ];
   if (fields.some((k) => form[k] !== base[k])) return true;
   if (isSsh(form.protocol) && JSON.stringify(form.portForwards) !== JSON.stringify(base.portForwards)) return true;
+  if (form.protocol === "serial" && JSON.stringify(form.serial) !== JSON.stringify(base.serial)) return true;
   if (form.authMethod === "key" && (form.keyPath ?? "") !== (base.keyPath ?? "")) return true;
   if (parseTags(tagText).join("\u0000") !== base.tags.join("\u0000")) return true;
   return secret !== "" || (saved.hasSecret && secretMode === "clear");
@@ -164,11 +178,15 @@ export function ConnectionEditor(props: Props) {
   const set = <K extends keyof ConnectionInput>(key: K, value: ConnectionInput[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
 
+  const setSerial = (change: Partial<SerialSettings>) => setForm((f) => ({ ...f, serial: { ...f.serial, ...change } }));
+
   const changeProtocol = (protocol: Protocol) =>
     setForm((f) => ({
       ...f,
       protocol,
-      port: f.port === DEFAULT_PORTS[f.protocol] ? DEFAULT_PORTS[protocol] : f.port,
+      host: targetKind(protocol) === targetKind(f.protocol) ? f.host : "",
+      port:
+        targetKind(protocol) !== "network" || f.port === DEFAULT_PORTS[f.protocol] ? DEFAULT_PORTS[protocol] : f.port,
       authMethod: AUTH_METHODS[protocol].includes(f.authMethod) ? f.authMethod : (AUTH_METHODS[protocol][0] ?? "password"),
     }));
 
@@ -292,6 +310,9 @@ export function ConnectionEditor(props: Props) {
             <option value="sftp">SFTP</option>
             <option value="rdp">RDP</option>
             <option value="vnc">VNC</option>
+            <option value="telnet">Telnet</option>
+            <option value="serial">Serial port</option>
+            {(ON_WINDOWS || form.protocol === "wsl") && <option value="wsl">WSL</option>}
           </select>
         </label>
 
@@ -307,49 +328,67 @@ export function ConnectionEditor(props: Props) {
           </select>
         </label>
 
-        <label>
-          Host
-          <input
-            required
-            maxLength={255}
-            spellCheck={false}
+        {form.protocol === "serial" || form.protocol === "wsl" ? (
+          <LocalTargetInput
+            key={form.protocol}
+            protocol={form.protocol}
             value={form.host}
-            onChange={(e) => set("host", e.target.value)}
+            onChange={(v) => set("host", v)}
           />
-        </label>
+        ) : (
+          <>
+            <label>
+              Host
+              <input
+                required
+                maxLength={255}
+                spellCheck={false}
+                value={form.host}
+                onChange={(e) => set("host", e.target.value)}
+              />
+            </label>
 
-        <label>
-          Port
-          <input
-            required
-            type="number"
-            min={1}
-            max={65535}
-            value={form.port}
-            onChange={(e) => set("port", Number(e.target.value))}
-          />
-        </label>
+            <label>
+              Port
+              <input
+                required
+                type="number"
+                min={1}
+                max={65535}
+                value={form.port}
+                onChange={(e) => set("port", Number(e.target.value))}
+              />
+            </label>
+          </>
+        )}
 
-        <label>
-          Username
-          <input
-            maxLength={255}
-            spellCheck={false}
-            value={form.username}
-            onChange={(e) => set("username", e.target.value)}
-          />
-        </label>
+        {form.protocol !== "telnet" && form.protocol !== "serial" && (
+          <label>
+            {form.protocol === "wsl" ? "Linux user" : "Username"}
+            <input
+              maxLength={255}
+              placeholder={form.protocol === "wsl" ? "Leave empty for the default one" : undefined}
+              spellCheck={false}
+              value={form.username}
+              onChange={(e) => set("username", e.target.value)}
+            />
+          </label>
+        )}
 
-        <label>
-          Authentication
-          <select value={form.authMethod} onChange={(e) => set("authMethod", e.target.value as AuthMethod)}>
-            {AUTH_METHODS[form.protocol].map((m) => (
-              <option key={m} value={m}>
-                {AUTH_LABELS[m]}
-              </option>
-            ))}
-          </select>
-        </label>
+        {form.protocol === "serial" && <SerialFields settings={form.serial} onChange={setSerial} />}
+
+        {AUTH_METHODS[form.protocol].length > 1 && (
+          <label>
+            Authentication
+            <select value={form.authMethod} onChange={(e) => set("authMethod", e.target.value as AuthMethod)}>
+              {AUTH_METHODS[form.protocol].map((m) => (
+                <option key={m} value={m}>
+                  {AUTH_LABELS[m]}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         {form.authMethod === "key" && (
           <label className="span-2">
@@ -480,7 +519,7 @@ export function ConnectionEditor(props: Props) {
           </p>
         )}
 
-        {form.protocol === "vnc" && (
+        {(form.protocol === "vnc" || form.protocol === "telnet") && (
           <label className="span-2">
             SSH tunnel
             <select value={form.jumpHostId ?? ""} onChange={(e) => set("jumpHostId", e.target.value || null)}>
@@ -493,11 +532,22 @@ export function ConnectionEditor(props: Props) {
               ))}
             </select>
             <span className="hint">
-              Carries the VNC session inside a saved SSH connection (and its jump hosts), whose host key is checked as
-              usual. The host and port above are reached from the SSH server: use localhost when the VNC server runs on
-              it.
+              Carries the {form.protocol === "vnc" ? "VNC" : "Telnet"} session inside a saved SSH connection (and its
+              jump hosts), whose host key is checked as usual. The host and port above are reached from the SSH server:
+              use localhost when the {form.protocol === "vnc" ? "VNC" : "Telnet"} server runs on it.
             </span>
           </label>
+        )}
+
+        {form.protocol === "telnet" && !(form.jumpHostId && isLoopback(form.host)) && (
+          <p className="warning span-2" role="alert">
+            {form.jumpHostId
+              ? `The SSH tunnel encrypts the way to its server, but from there to ${form.host || "the device"} Telnet is ` +
+                "not encrypted."
+              : "Telnet is not encrypted and cannot tell you which device answered. Anyone on the network path can read " +
+                "and change the session, including the password you type. Use SSH if the device has it, or choose an " +
+                "SSH tunnel above."}
+          </p>
         )}
 
         {form.protocol === "vnc" && form.cryptoProfile === "legacy" && !form.jumpHostId && (
@@ -626,6 +676,67 @@ export function ConnectionEditor(props: Props) {
         </ModalOverlay>
       )}
     </form>
+  );
+}
+
+/** The line settings of a serial connection; they must match the device's. */
+function SerialFields(props: { settings: SerialSettings; onChange: (change: Partial<SerialSettings>) => void }) {
+  const { settings: s, onChange } = props;
+  return (
+    <>
+      <label>
+        Speed (baud)
+        <input
+          required
+          type="number"
+          min={50}
+          max={12000000}
+          list="baud-rates"
+          value={s.baudRate}
+          onChange={(e) => onChange({ baudRate: Number(e.target.value) })}
+        />
+        <datalist id="baud-rates">
+          {BAUD_RATES.map((b) => (
+            <option key={b} value={b} />
+          ))}
+        </datalist>
+        <span className="hint">Most console ports use 9600 or 115200, with 8 data bits, no parity and 1 stop bit.</span>
+      </label>
+      <label>
+        Data bits
+        <select value={s.dataBits} onChange={(e) => onChange({ dataBits: Number(e.target.value) })}>
+          {[8, 7, 6, 5].map((n) => (
+            <option key={n}>{n}</option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Parity
+        <select value={s.parity} onChange={(e) => onChange({ parity: e.target.value as SerialSettings["parity"] })}>
+          <option value="none">None</option>
+          <option value="even">Even</option>
+          <option value="odd">Odd</option>
+        </select>
+      </label>
+      <label>
+        Stop bits
+        <select value={s.stopBits} onChange={(e) => onChange({ stopBits: Number(e.target.value) })}>
+          <option>1</option>
+          <option>2</option>
+        </select>
+      </label>
+      <label>
+        Flow control
+        <select
+          value={s.flowControl}
+          onChange={(e) => onChange({ flowControl: e.target.value as SerialSettings["flowControl"] })}
+        >
+          <option value="none">None</option>
+          <option value="rtscts">RTS/CTS (hardware)</option>
+          <option value="xonxoff">XON/XOFF (software)</option>
+        </select>
+      </label>
+    </>
   );
 }
 

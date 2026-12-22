@@ -8,10 +8,6 @@ use super::auth;
 use super::decode::{MAX_DIM, Wire, protocol};
 use crate::ssh::client::SessionError;
 
-pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
-impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
-pub type BoxStream = Box<dyn Stream>;
-
 /// 32 bpp, depth 24, little-endian true colour, red/green/blue at bits 0/8/16: pixels
 /// arrive as R, G, B, x bytes.
 pub const PIXEL_FORMAT: [u8; 16] = [32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 0, 8, 16, 0, 0, 0];

@@ -189,6 +189,9 @@ body.dragging-row, body.dragging-row * { cursor: grabbing !important; user-selec
 .proto-sftp { background: var(--ok-bg); color: var(--ok); }
 .proto-rdp { background: var(--violet-bg); color: var(--violet); }
 .proto-vnc { background: var(--warn-tag-bg); color: var(--warn); }
+.proto-telnet { background: var(--warn-tag-bg); color: var(--warn); }
+.proto-serial { background: var(--violet-bg); color: var(--violet); }
+.proto-wsl { background: var(--ok-bg); color: var(--ok); }
 
 /* App bar */
 .toolbar {
@@ -378,7 +381,10 @@ body.resizing-column, body.resizing-column * { cursor: row-resize !important; us
 @container (max-width: 760px) {
   .session-bar { gap: 6px; padding: 6px 8px; }
   .session-bar button { padding: 3px 7px; }
-  .session-bar .badge { display: none; }
+  .session-bar .badge:not(.badge-plain) { display: none; }
+}
+@container (max-width: 700px) {
+  .session-bar:has(.badge-plain) { flex-wrap: wrap; row-gap: 4px; }
 }
 @container (max-width: 600px) {
   .session-bar { flex-wrap: wrap; row-gap: 4px; }

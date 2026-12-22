@@ -43,9 +43,120 @@ macro_rules! string_enum {
 }
 
 string_enum!(
-    /// Remote protocol of a saved connection.
-    Protocol { Ssh => "ssh", Sftp => "sftp", Rdp => "rdp", Vnc => "vnc" }
+    /// What a saved connection opens. `Serial` and `Wsl` are on this computer: their
+    /// `host` is a serial port's name or a WSL distribution, and they have no port number.
+    Protocol {
+        Ssh => "ssh",
+        Sftp => "sftp",
+        Rdp => "rdp",
+        Vnc => "vnc",
+        Telnet => "telnet",
+        Serial => "serial",
+        Wsl => "wsl",
+    }
 );
+
+string_enum!(
+    SerialParity { None => "none", Odd => "odd", Even => "even" }
+);
+
+string_enum!(
+    SerialFlowControl { None => "none", XonXoff => "xonxoff", RtsCts => "rtscts" }
+);
+
+/// Fastest serial speed accepted; well above what USB adapters reach.
+pub const MAX_BAUD_RATE: u32 = 12_000_000;
+
+/// Line settings of a serial connection. The default, 9600 8N1 without flow control, is
+/// what most network gear's console ports use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SerialSettings {
+    pub baud_rate: u32,
+    pub data_bits: u8,
+    pub parity: SerialParity,
+    pub stop_bits: u8,
+    pub flow_control: SerialFlowControl,
+}
+
+impl Default for SerialSettings {
+    fn default() -> Self {
+        SerialSettings {
+            baud_rate: 9600,
+            data_bits: 8,
+            parity: SerialParity::None,
+            stop_bits: 1,
+            flow_control: SerialFlowControl::None,
+        }
+    }
+}
+
+impl SerialSettings {
+    fn check(&self) -> AppResult<()> {
+        if self.baud_rate == 0 || self.baud_rate > MAX_BAUD_RATE {
+            return Err(invalid(format!(
+                "baud rate must be between 1 and {MAX_BAUD_RATE}"
+            )));
+        }
+        if !(5..=8).contains(&self.data_bits) {
+            return Err(invalid("data bits must be between 5 and 8"));
+        }
+        if !(1..=2).contains(&self.stop_bits) {
+            return Err(invalid("stop bits must be 1 or 2"));
+        }
+        Ok(())
+    }
+}
+
+/// Checks a serial port's name: a Windows COM port (or a com0com pair, CNCA0), or a device
+/// under /dev. Anything else is refused, so a saved or imported connection cannot make the
+/// app open some other file, device or network path.
+fn normalize_serial_port(name: &str) -> AppResult<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(invalid("serial port is required"));
+    }
+    let upper = name.to_ascii_uppercase();
+    let windows = ["COM", "CNCA", "CNCB"].iter().any(|prefix| {
+        upper
+            .strip_prefix(prefix)
+            .is_some_and(|n| (1..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+    });
+    if windows {
+        return Ok(upper);
+    }
+    let device = name.strip_prefix("/dev/").is_some_and(|rest| {
+        name.len() <= MAX_HOST_LEN
+            && !has_control_chars(rest)
+            && rest
+                .split('/')
+                .all(|part| !part.is_empty() && part != "." && part != "..")
+    });
+    if device {
+        return Ok(name.to_owned());
+    }
+    Err(invalid(
+        "serial port must be a COM port (COM3) or a device under /dev (/dev/ttyUSB0)",
+    ))
+}
+
+/// Checks a WSL distribution's name (empty: the default one). It becomes an argument of
+/// wsl.exe, so only the characters WSL itself allows are accepted, and no leading dash.
+fn normalize_distribution(name: &str) -> AppResult<String> {
+    let name = name.trim();
+    if name.len() > MAX_HOST_LEN || !is_wsl_word(name) {
+        return Err(invalid(
+            "WSL distribution may only contain letters, digits, dots, dashes and underscores",
+        ));
+    }
+    Ok(name.to_owned())
+}
+
+fn is_wsl_word(s: &str) -> bool {
+    !s.starts_with('-')
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
 
 string_enum!(
     /// How the user authenticates. Only `Password` and `Key` (passphrase) have a stored secret.
@@ -214,6 +325,8 @@ impl AuthMethod {
             }
             Protocol::Rdp => matches!(self, A::None | A::Password | A::SmartCard),
             Protocol::Vnc => matches!(self, A::None | A::Password),
+            // The device or shell asks for a login itself, in the terminal.
+            Protocol::Telnet | Protocol::Serial | Protocol::Wsl => matches!(self, A::None),
         }
     }
 }
@@ -259,10 +372,12 @@ pub struct Connection {
     /// RDP and VNC only: fit to the window or show 1:1 when the desktop opens.
     pub desktop_scaling: DesktopScaling,
     /// SSH and SFTP: the saved SSH connection to go through (ProxyJump). VNC: the SSH
-    /// connection to tunnel the VNC stream through.
+    /// connection to tunnel the VNC stream through. Telnet: likewise.
     pub jump_host_id: Option<String>,
     /// SSH and SFTP only: port forwards opened with the session.
     pub port_forwards: Vec<PortForward>,
+    /// Serial only: the line settings.
+    pub serial: SerialSettings,
     pub has_secret: bool,
     pub created_at: i64,
     pub updated_at: i64,
@@ -299,6 +414,8 @@ pub struct ConnectionInput {
     pub jump_host_id: Option<String>,
     #[serde(default)]
     pub port_forwards: Vec<PortForward>,
+    #[serde(default)]
+    pub serial: SerialSettings,
     /// Only in export files: the connection's id there, which other connections'
     /// `jump_host_id` refers to. Ignored when saving.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -332,6 +449,7 @@ impl From<&Connection> for ConnectionInput {
             desktop_scaling: c.desktop_scaling,
             jump_host_id: c.jump_host_id.clone(),
             port_forwards: c.port_forwards.clone(),
+            serial: c.serial,
             id: None,
         }
     }
@@ -376,35 +494,57 @@ pub fn normalize_name(name: &str, what: &str) -> AppResult<String> {
     Ok(name.to_owned())
 }
 
+/// Trims and checks a host name or address.
+fn normalize_host(host: &str) -> AppResult<String> {
+    let host = host.trim();
+    if host.is_empty() {
+        return Err(invalid("host is required"));
+    }
+    if host.len() > MAX_HOST_LEN {
+        return Err(invalid(format!(
+            "host is longer than {MAX_HOST_LEN} characters"
+        )));
+    }
+    if host.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(invalid(
+            "host must not contain spaces or control characters",
+        ));
+    }
+    Ok(host.to_owned())
+}
+
 impl ConnectionInput {
     /// Trims fields, drops fields that do not apply, and rejects invalid input.
     pub fn normalize(mut self) -> AppResult<Self> {
         self.name = normalize_name(&self.name, "connection")?;
 
-        self.host = self.host.trim().to_owned();
-        if self.host.is_empty() {
-            return Err(invalid("host is required"));
-        }
-        if self.host.len() > MAX_HOST_LEN {
-            return Err(invalid(format!(
-                "host is longer than {MAX_HOST_LEN} characters"
-            )));
-        }
-        if self
-            .host
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control())
-        {
-            return Err(invalid(
-                "host must not contain spaces or control characters",
-            ));
-        }
-
-        if self.port == 0 {
+        self.host = match self.protocol {
+            Protocol::Serial => normalize_serial_port(&self.host)?,
+            Protocol::Wsl => normalize_distribution(&self.host)?,
+            _ => normalize_host(&self.host)?,
+        };
+        if matches!(self.protocol, Protocol::Serial | Protocol::Wsl) {
+            self.port = 0;
+        } else if self.port == 0 {
             return Err(invalid("port must be between 1 and 65535"));
         }
 
-        self.username = normalize_username(&self.username)?;
+        self.username = match self.protocol {
+            // Typed at the device's own login prompt.
+            Protocol::Telnet | Protocol::Serial => String::new(),
+            _ => normalize_username(&self.username)?,
+        };
+        // Also an argument of wsl.exe.
+        if self.protocol == Protocol::Wsl && !is_wsl_word(&self.username) {
+            return Err(invalid(
+                "WSL username may only contain letters, digits, dots, dashes and underscores",
+            ));
+        }
+        if self.protocol == Protocol::Serial {
+            self.serial.check()?;
+        } else {
+            self.serial = SerialSettings::default();
+        }
 
         if !self.auth_method.allowed_for(self.protocol) {
             return Err(invalid(format!(
@@ -471,13 +611,13 @@ impl ConnectionInput {
         if !matches!(self.protocol, Protocol::Rdp | Protocol::Vnc) {
             self.desktop_scaling = DesktopScaling::Fit;
         }
-        // Jump hosts carry SSH, and tunnel VNC; RDP connects directly. Whether the jump
+        // Jump hosts carry SSH, and tunnel VNC and Telnet; RDP connects directly. Whether the jump
         // host exists and makes no cycle is checked against the store (repo.rs).
         self.jump_host_id = self.jump_host_id.map(|j| j.trim().to_owned()).filter(|j| {
             !j.is_empty()
                 && matches!(
                     self.protocol,
-                    Protocol::Ssh | Protocol::Sftp | Protocol::Vnc
+                    Protocol::Ssh | Protocol::Sftp | Protocol::Vnc | Protocol::Telnet
                 )
         });
         // Port forwards ride on the SSH connection.
@@ -514,8 +654,138 @@ pub(crate) mod tests {
             desktop_scaling: DesktopScaling::Fit,
             jump_host_id: None,
             port_forwards: Vec::new(),
+            serial: SerialSettings::default(),
             id: None,
         }
+    }
+
+    /// A connection of a protocol without its own sign-in (Telnet, serial, WSL).
+    pub(crate) fn terminal_input(protocol: Protocol, host: &str, port: u16) -> ConnectionInput {
+        ConnectionInput {
+            protocol,
+            host: host.into(),
+            port,
+            username: String::new(),
+            auth_method: AuthMethod::None,
+            ..ssh_input()
+        }
+    }
+
+    #[test]
+    fn serial_ports_are_checked() {
+        for (name, want) in [
+            (" com3 ", "COM3"),
+            ("COM12", "COM12"),
+            ("CNCA0", "CNCA0"),
+            ("/dev/ttyUSB0", "/dev/ttyUSB0"),
+            (
+                "/dev/serial/by-id/usb-FTDI_1",
+                "/dev/serial/by-id/usb-FTDI_1",
+            ),
+            ("/dev/cu.usbserial-10", "/dev/cu.usbserial-10"),
+        ] {
+            let n = terminal_input(Protocol::Serial, name, 22)
+                .normalize()
+                .unwrap();
+            assert_eq!((n.host.as_str(), n.port), (want, 0));
+        }
+        for name in [
+            "",
+            "COM",
+            "COMX",
+            "COM1234",
+            "PhysicalDrive0",
+            r"\\server\share",
+            r"C:\secret.txt",
+            "/etc/passwd",
+            "/dev/../etc/passwd",
+            "/dev/",
+            "/dev/tt\ny",
+        ] {
+            assert!(
+                terminal_input(Protocol::Serial, name, 0)
+                    .normalize()
+                    .is_err(),
+                "{name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn serial_settings_are_checked_and_only_kept_for_serial() {
+        let fast = SerialSettings {
+            baud_rate: 115_200,
+            data_bits: 7,
+            parity: SerialParity::Even,
+            stop_bits: 2,
+            flow_control: SerialFlowControl::RtsCts,
+        };
+        let mut input = terminal_input(Protocol::Serial, "COM3", 0);
+        input.serial = fast;
+        assert_eq!(input.clone().normalize().unwrap().serial, fast);
+        for bad in [
+            SerialSettings {
+                baud_rate: 0,
+                ..fast
+            },
+            SerialSettings {
+                baud_rate: MAX_BAUD_RATE + 1,
+                ..fast
+            },
+            SerialSettings {
+                data_bits: 9,
+                ..fast
+            },
+            SerialSettings {
+                stop_bits: 0,
+                ..fast
+            },
+        ] {
+            let mut i = input.clone();
+            i.serial = bad;
+            assert!(i.normalize().is_err(), "{bad:?}");
+        }
+        let mut telnet = terminal_input(Protocol::Telnet, "h", 23);
+        telnet.serial = fast;
+        assert_eq!(
+            telnet.normalize().unwrap().serial,
+            SerialSettings::default()
+        );
+    }
+
+    #[test]
+    fn wsl_names_cannot_become_options() {
+        let n = terminal_input(Protocol::Wsl, "", 22).normalize().unwrap();
+        assert_eq!((n.host.as_str(), n.port), ("", 0));
+        let mut input = terminal_input(Protocol::Wsl, " Ubuntu-24.04 ", 0);
+        input.username = "deploy".into();
+        let n = input.normalize().unwrap();
+        assert_eq!(
+            (n.host.as_str(), n.username.as_str()),
+            ("Ubuntu-24.04", "deploy")
+        );
+
+        for bad in ["--shutdown", "a b", "a\"b", "a;b"] {
+            assert!(terminal_input(Protocol::Wsl, bad, 0).normalize().is_err());
+            let mut i = terminal_input(Protocol::Wsl, "Ubuntu", 0);
+            i.username = bad.into();
+            assert!(i.normalize().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn telnet_keeps_only_its_tunnel() {
+        let mut input = terminal_input(Protocol::Telnet, "switch", 23);
+        input.username = "admin".into();
+        input.jump_host_id = Some("hop".into());
+        let n = input.clone().normalize().unwrap();
+        assert_eq!(n.username, "");
+        assert_eq!(n.jump_host_id.as_deref(), Some("hop"));
+        input.auth_method = AuthMethod::Password;
+        assert!(input.normalize().is_err());
+        let mut serial = terminal_input(Protocol::Serial, "COM1", 0);
+        serial.jump_host_id = Some("hop".into());
+        assert_eq!(serial.normalize().unwrap().jump_host_id, None);
     }
 
     pub(crate) fn forward(kind: ForwardKind, bind: &str, port: u16, target: &str) -> PortForward {
@@ -707,7 +977,15 @@ pub(crate) mod tests {
 
     #[test]
     fn enums_round_trip() {
-        for p in [Protocol::Ssh, Protocol::Sftp, Protocol::Rdp, Protocol::Vnc] {
+        for p in [
+            Protocol::Ssh,
+            Protocol::Sftp,
+            Protocol::Rdp,
+            Protocol::Vnc,
+            Protocol::Telnet,
+            Protocol::Serial,
+            Protocol::Wsl,
+        ] {
             assert_eq!(Protocol::parse(p.as_str()).unwrap(), p);
             assert_eq!(serde_json::to_value(p).unwrap(), p.as_str());
         }
