@@ -1,0 +1,36 @@
+# Monthly grouped version updates. Security fixes come separately, as soon as
+# GitHub knows of one (Settings -> Advanced Security).
+# npm and cargo updates change THIRD-PARTY-NOTICES.txt: CI fails on those pull
+# requests until `npm run notices` is run on the branch and committed.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /src-tauri
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      cargo:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      npm:
+        update-types: [minor, patch]
+
+  # The workflows pin actions to a commit; this keeps the pins current.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

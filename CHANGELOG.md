@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [0.5.0] - 2026-12-21
 
+**Before you upgrade:** the first start upgrades the saved-connections database, and this cannot be undone. Version 0.4.0 and older cannot open an upgraded database. If you may want to go back, close Nightprowl and back up its data folder first (on Windows, `%APPDATA%\dev.nightprowl.app`).
+
 ### Added
 
 - Telnet connections, for devices that offer nothing better. Telnet is not encrypted, so the editor warns about it, the connection list shows **PLAIN** and the tab **Not encrypted**. A Telnet connection can go through a saved SSH connection (**SSH tunnel** in the editor), like VNC. You sign in at the device's own prompt; nothing is saved. **Break** in the terminal's bar sends a Telnet break.
