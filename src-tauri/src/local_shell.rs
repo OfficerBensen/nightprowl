@@ -250,18 +250,53 @@ mod tests {
         (capture, id)
     }
 
+    /// Types a line and presses Enter, again each second until `done`: PowerShell 7 on Unix
+    /// loses an Enter that comes before its line editor reads keys, even after the prompt.
+    async fn enter(
+        manager: &SessionManager,
+        capture: &Capture,
+        id: Uuid,
+        line: &str,
+        done: impl Fn(&Capture) -> bool,
+    ) -> bool {
+        manager.input(id, line.as_bytes().to_vec()).unwrap();
+        for _ in 0..15 {
+            // Fails once the shell has ended, which `done` then sees.
+            let _ = manager.input(id, b"\r".to_vec());
+            for _ in 0..20 {
+                if done(capture) {
+                    return true;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+        false
+    }
+
     /// Types a sum, so its answer cannot be the echo of what was typed, then exits with 3.
     async fn round_trip(kind: &str, sum: &str) {
         let manager = Arc::new(SessionManager::default());
         let (capture, id) = open(&manager, kind).await;
-        manager.input(id, format!("{sum}\r").into_bytes()).unwrap();
         assert!(
-            wait_for(&capture, |c| c.output().contains("=8642=")).await,
+            enter(&manager, &capture, id, sum, |c| c
+                .output()
+                .contains("=8642="))
+            .await,
             "{kind}: {:?}",
             capture.output()
         );
-        manager.input(id, b"exit 3\r".to_vec()).unwrap();
-        assert!(wait_for(&capture, |c| c.last_status()["state"] == "closed").await);
+        assert!(
+            enter(
+                &manager,
+                &capture,
+                id,
+                "exit 3",
+                |c| c.last_status()["state"] == "closed"
+            )
+            .await,
+            "{kind}: {:?}",
+            capture.output()
+        );
         assert_eq!(capture.last_status()["exitStatus"], 3, "{kind}");
 
         // Closing the tab ends a shell that is still running.
