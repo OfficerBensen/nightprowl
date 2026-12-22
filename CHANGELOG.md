@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- The start page has a **Quick connect** button and lists your recent connections; click one to open it.
+- **Settings** (the gear in the app bar), with **Known hosts** and **Smart cards**.
+
+### Changed
+
+- **Import** and **Export** moved from the app bar to the connection list, right below the search box. **Known hosts** and **Smart cards** moved from the app bar into Settings.
+
 ## [0.5.0] - 2026-12-21
 
 **Before you upgrade:** the first start upgrades the saved-connections database, and this cannot be undone. Version 0.4.0 and older cannot open an upgraded database. If you may want to go back, close Nightprowl and back up its data folder first (on Windows, `%APPDATA%\dev.nightprowl.app`).

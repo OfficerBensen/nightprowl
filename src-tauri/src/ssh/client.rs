@@ -669,7 +669,7 @@ async fn authenticate_card(
 ) -> Result<(), SessionError> {
     let module = cards.module.clone().ok_or_else(|| {
         card_error(CardError::NoModule(
-            "no PKCS#11 module was found; install OpenSC or choose your card's module under Smart cards"
+            "no PKCS#11 module was found; install OpenSC or choose your card's module under Settings > Smart cards"
                 .into(),
         ))
     })?;

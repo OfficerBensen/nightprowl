@@ -4,9 +4,8 @@ import eyes from "./assets/eyes.png";
 import { AboutDialog } from "./components/AboutDialog";
 import { ConnectionEditor } from "./components/ConnectionEditor";
 import { FolderEditor } from "./components/FolderEditor";
-import { KnownHostsDialog } from "./components/KnownHostsDialog";
 import { ReportIssueDialog } from "./components/ReportIssueDialog";
-import { SmartCardDialog } from "./components/SmartCardDialog";
+import { SettingsDialog } from "./components/SettingsDialog";
 import { AppearanceDialog } from "./components/AppearanceDialog";
 import { DesktopTab } from "./components/DesktopTab";
 import { Sidebar, type Selection } from "./components/Sidebar";
@@ -18,7 +17,7 @@ import { QuickConnect } from "./components/QuickConnect";
 import { fontSizeKey, stepFontSize } from "./lib/appearance";
 import { useBroadcast } from "./lib/broadcast";
 import { moveInList, type Place } from "./lib/connectionOrder";
-import { fullTarget, noteConnectionOpened } from "./lib/connectionSearch";
+import { fullTarget, noteConnectionOpened, recentConnections, target } from "./lib/connectionSearch";
 import { SIDEBAR_MIN, clampSidebar, loadSidebarWidth, saveSidebarWidth, sidebarMax } from "./lib/sidebarWidth";
 import { errorMessage, ipc, type AppInfo, type AvailableUpdate, type Connection, type Folder, type SessionState } from "./lib/ipc";
 import {
@@ -33,7 +32,7 @@ import {
   type Layout,
   type SplitDirection,
 } from "./lib/layout";
-import { CloseIcon } from "./components/icons";
+import { CloseIcon, SearchIcon } from "./components/icons";
 
 type Pane =
   | { kind: "empty" }
@@ -86,8 +85,9 @@ export default function App() {
   const [folders, setFolders] = useState<Folder[]>([]);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [pane, setPane] = useState<Pane>({ kind: "empty" });
-  const [showKnownHosts, setShowKnownHosts] = useState(false);
-  const [showSmartCards, setShowSmartCards] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  /** Ids of recently opened connections, newest first, for the start page. */
+  const [recent, setRecent] = useState(recentConnections);
   const [showAppearance, setShowAppearance] = useState(false);
   const [showSnippets, setShowSnippets] = useState(false);
   const [showQuick, setShowQuick] = useState(false);
@@ -299,6 +299,7 @@ export default function App() {
 
   function connect(c: Connection) {
     noteConnectionOpened(c.id);
+    setRecent(recentConnections());
     const tabId = crypto.randomUUID();
     const page = onePane(tabId);
     setTabs((t) => [...t, { tabId, connection: c, state: "connecting" }]);
@@ -488,14 +489,11 @@ export default function App() {
   return (
     <div className="shell" style={sidebarWidth === null ? undefined : ({ "--sidebar-width": `${sidebarWidth}px` } as React.CSSProperties)}>
       <Toolbar
-        onImport={doImport}
-        onExport={doExport}
-        onKnownHosts={() => setShowKnownHosts(true)}
         onSnippets={() => setShowSnippets(true)}
         onHome={goHome}
         onQuickConnect={openQuick}
-        onSmartCards={() => setShowSmartCards(true)}
         onAppearance={() => setShowAppearance(true)}
+        onSettings={() => setShowSettings(true)}
         onReportIssue={() => setShowReport(true)}
         onAbout={openAbout}
         updateVersion={update?.version ?? null}
@@ -513,6 +511,8 @@ export default function App() {
         }}
         onNewConnection={() => open({ kind: "connection", id: null, folderId: selectedFolderId() })}
         onNewFolder={() => open({ kind: "folder", id: null, parentId: selectedFolderId() })}
+        onImport={doImport}
+        onExport={doExport}
       />
       <div
         className="sidebar-resizer"
@@ -531,8 +531,7 @@ export default function App() {
         }}
         onKeyDown={sidebarKey}
       />
-      {showKnownHosts && <KnownHostsDialog onClose={() => setShowKnownHosts(false)} />}
-      {showSmartCards && <SmartCardDialog onClose={() => setShowSmartCards(false)} />}
+      {showSettings && <SettingsDialog onClose={() => setShowSettings(false)} />}
       {showAppearance && <AppearanceDialog onClose={() => setShowAppearance(false)} />}
       {showSnippets && <SnippetsDialog onClose={() => setShowSnippets(false)} />}
       {showQuick && (
@@ -786,7 +785,12 @@ export default function App() {
               onCancel={() => open({ kind: "empty" })}
             />
           ) : (
-            <Welcome onNewConnection={() => open({ kind: "connection", id: null, folderId: selectedFolderId() })} />
+            <Welcome
+              recent={recent.map((id) => connections.find((c) => c.id === id)).filter((c) => c !== undefined)}
+              onConnect={connect}
+              onNewConnection={() => open({ kind: "connection", id: null, folderId: selectedFolderId() })}
+              onQuickConnect={openQuick}
+            />
           )}
         </section>
         <TransfersDrawer />
@@ -804,15 +808,48 @@ function BroadcastIcon() {
   );
 }
 
-function Welcome({ onNewConnection }: { onNewConnection: () => void }) {
+/** How many recent connections the start page lists. */
+const RECENT_SHOWN = 6;
+
+interface WelcomeProps {
+  /** Recently opened connections that still exist, newest first. */
+  recent: Connection[];
+  onConnect: (c: Connection) => void;
+  onNewConnection: () => void;
+  onQuickConnect: () => void;
+}
+
+function Welcome({ recent, onConnect, onNewConnection, onQuickConnect }: WelcomeProps) {
   return (
     <div className="welcome">
       <img src={eyes} alt="" />
       <h1>Nightprowl</h1>
-      <p>Double-click a saved connection to connect, or click it to edit.</p>
-      <button type="button" className="primary" onClick={onNewConnection}>
-        New connection
-      </button>
+      <p>Double-click a connection in the list to connect, or click it to edit.</p>
+      <div className="welcome-actions">
+        <button type="button" className="primary" onClick={onNewConnection}>
+          New connection
+        </button>
+        <button type="button" title="Find a saved connection and open it (Ctrl+K)" onClick={onQuickConnect}>
+          <SearchIcon />
+          Quick connect
+        </button>
+      </div>
+      {recent.length > 0 && (
+        <section className="recent" aria-labelledby="recent-title">
+          <h2 id="recent-title">Recent connections</h2>
+          <ul>
+            {recent.slice(0, RECENT_SHOWN).map((c) => (
+              <li key={c.id}>
+                <button type="button" title={`Connect to ${fullTarget(c)}`} onClick={() => onConnect(c)}>
+                  <span className={`proto proto-${c.protocol}`}>{c.protocol.toUpperCase()}</span>
+                  <span className="recent-name">{c.name}</span>
+                  <span className="recent-target">{target(c)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <ul className="tips">
         <li>Ctrl+K (Ctrl+Shift+K in a terminal) finds a saved connection by name, host or tag and opens it.</li>
         <li>Drag a connection in the list to reorder it or put it in a folder; Ctrl+Shift+PageUp/PageDown moves the focused one.</li>

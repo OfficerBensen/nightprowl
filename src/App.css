@@ -121,6 +121,8 @@ input, textarea { caret-color: var(--accent-text); }
 /* Drawn line icons (components/icons.tsx): sized in em, centred when they are a button's only content. */
 .icon { display: block; flex-shrink: 0; }
 button > .icon:only-child { margin-inline: auto; }
+/* :only-child ignores text, so an icon beside a plain text label needs the centring taken off again. */
+.side-files button > .icon, .welcome-actions button > .icon, .settings-nav button > .icon { margin-inline: 0; }
 ::-webkit-scrollbar-track { background: transparent; }
 
 /* Sidebar */
@@ -132,6 +134,9 @@ button > .icon:only-child { margin-inline: auto; }
 .side-actions .search { flex: 1; min-width: 0; }
 .side-actions .new-folder { padding: 4px; display: grid; place-items: center; }
 .side-actions .add { width: 34px; height: 32px; padding: 0; flex-shrink: 0; }
+/* Import and Export, sharing the row under the search box. */
+.side-files { display: flex; gap: 6px; padding: 0 12px 10px; }
+.side-files button { flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .tree-scroll { flex: 1; overflow: auto; min-height: 0; padding: 0 6px 10px; }
 .tree { list-style: none; margin: 0; padding: 0; }
 .side-empty { color: var(--muted); text-align: center; padding: 30px 10px; line-height: 1.8; margin: 0; }
@@ -272,7 +277,14 @@ body.dragging-row, body.dragging-row * { cursor: grabbing !important; user-selec
 .welcome img { width: 96px; height: 96px; }
 .welcome h1 { color: var(--text); margin: 4px 0; font-size: var(--text-display); font-weight: 700; letter-spacing: .5px; }
 .welcome p { margin: 6px 0 10px; font-size: var(--text-lead); }
-.welcome .primary { padding: 7px 14px; font-size: var(--text-lead); }
+.welcome-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.welcome-actions button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; font-size: var(--text-lead); }
+.recent { width: min(34rem, 100%); margin-top: 22px; text-align: left; }
+.recent h2 { margin: 0 0 6px; padding: 0 10px; font-size: var(--text-title); font-weight: 600; color: var(--text); }
+.recent ul { list-style: none; margin: 0; padding: 0; }
+.recent button { width: 100%; display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: none; border-color: transparent; text-align: left; }
+.recent-name { max-width: 55%; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; }
+.recent-target { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: var(--text-small); }
 .tips { margin: 26px 0 0; padding-left: 18px; line-height: 1.5; font-size: var(--text-lead); text-align: left; max-width: 68ch; }
 /* Space between tips, not inside one, so a wrapped line stays with its tip. */
 .tips li + li { margin-top: 0.55em; }
@@ -312,8 +324,18 @@ label.check input { width: auto; margin-top: 2px; accent-color: var(--accent); }
 .session-reconnect span { margin-right: auto; font-variant-numeric: tabular-nums; }
 .session-reconnect button { padding: 2px 10px; }
 
-/* Known hosts manager */
-.known-hosts { width: min(760px, calc(100% - 32px)); max-height: calc(100% - 64px); }
+/* Settings: sections on the left, the chosen one on the right. A fixed height, so changing section does not resize it. */
+.dialog.settings { width: min(900px, calc(100% - 32px)); height: min(40rem, calc(100% - 64px)); }
+.settings-body { flex: 1; min-height: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 16px; }
+.settings-nav { display: flex; flex-direction: column; gap: 2px; padding-right: 12px; border-right: 1px solid var(--border); }
+.settings-nav button { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: none; border-color: transparent; color: var(--muted); text-align: left; }
+.settings-nav button:hover:not(:disabled) { background: var(--hover); border-color: transparent; color: var(--text); }
+.settings-nav button[aria-selected="true"], .settings-nav button[aria-selected="true"]:hover { background: var(--selected); color: var(--text); }
+.settings-panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+
+/* Known hosts and smart cards */
+.known-hosts { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.known-hosts .known-hosts-list { flex: 1; }
 .known-hosts-list { overflow: auto; min-height: 0; }
 .known-hosts table { width: 100%; border-collapse: collapse; font-size: var(--text-body); }
 .known-hosts th { text-align: left; color: var(--muted); font-weight: normal; padding: 4px 8px; }

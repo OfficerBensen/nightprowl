@@ -3,7 +3,7 @@ import { isAt, stepPlace, type Place } from "../lib/connectionOrder";
 import { byName, matches, target } from "../lib/connectionSearch";
 import type { Connection, Folder } from "../lib/ipc";
 import { useRowDrag } from "../lib/rowDrag";
-import { ChevronIcon, PlayIcon, PlusIcon } from "./icons";
+import { ChevronIcon, ExportIcon, ImportIcon, PlayIcon, PlusIcon } from "./icons";
 
 export type Selection = { kind: "connection"; id: string } | { kind: "folder"; id: string } | null;
 
@@ -18,6 +18,8 @@ interface Props {
   onMove: (id: string, to: Place) => void;
   onNewConnection: () => void;
   onNewFolder: () => void;
+  onImport: () => void;
+  onExport: () => void;
 }
 
 /** A place in the list, with how to show it: a line at a row's edge, or a frame around a folder's heading. */
@@ -283,6 +285,16 @@ export function Sidebar(props: Props) {
         </button>
         <button type="button" className="primary add" aria-label="New connection" title="New connection" onClick={props.onNewConnection}>
           <PlusIcon size={1.25} />
+        </button>
+      </div>
+      <div className="side-files">
+        <button type="button" title="Add connections from an exported file" onClick={props.onImport}>
+          <ImportIcon />
+          Import
+        </button>
+        <button type="button" title="Save your connections to a file, without passwords" onClick={props.onExport}>
+          <ExportIcon />
+          Export
         </button>
       </div>
       <nav ref={scrollRef} className="tree-scroll" aria-label="Saved connections">

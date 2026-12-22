@@ -14,10 +14,10 @@ Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript fron
 - Saved connections with name, protocol, host, port, username, auth method, folder, tags, notes and a per-connection crypto profile
 - Folder tree with search; duplicate, edit and delete
 - Drag a connection to reorder it, put it in a folder or take it out to Ungrouped (Esc cancels), or press **Ctrl+Shift+PageUp/PageDown** on the focused one; the order is saved. Dragging is off while searching
-- Quick connect: **Ctrl+K** (**Ctrl+Shift+K** in a terminal) or **Quick connect** in the app bar finds a saved connection as you type and opens it; recently opened ones come first
-- **Home** (or the logo) goes back to the start page; open sessions stay in their tabs
+- Quick connect: **Ctrl+K** (**Ctrl+Shift+K** in a terminal) or **Quick connect** in the app bar or on the start page finds a saved connection as you type and opens it; recently opened ones come first
+- **Home** (or the logo) goes back to the start page; open sessions stay in their tabs. It lists your recent connections; click one to open it
 - Drag the connection list's right edge to resize it (double-click it to reset); the width is remembered
-- Import and export as JSON (secrets are never exported)
+- **Import** and **Export**, under the search box, read and write JSON (secrets are never exported)
 
 **Sessions**
 - Many concurrent sessions, each in its own tab; close, reorder (drag, or **Ctrl+Shift+PageUp/PageDown** on a focused tab) and reconnect tabs; in the tab bar, the arrow keys, **Home** and **End** move between tabs and **Delete** closes the focused one
@@ -55,6 +55,10 @@ Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript fron
 - **Break** in the terminal's bar sends a break on Telnet and serial sessions
 - WSL (Windows only): a shell of any installed distribution, optionally as a chosen Linux user
 - Same terminal as SSH: tabs, split panes (not for a serial port, which can be open only once), Broadcast, snippets and automatic reconnect
+
+**Settings** (the gear in the app bar)
+- Known hosts: the host keys and certificates you have trusted; remove one to be asked again
+- Smart cards: the PKCS#11 module, inserted cards, and locking them
 
 **Appearance**
 - Light and dark mode (follows the system by default), several palettes per mode, accent color
@@ -174,7 +178,7 @@ npm run tauri build -- --config $config
 
 ### Smart cards
 
-SSH smart-card login needs a PKCS#11 module for your card. Nightprowl auto-detects OpenSC and ActivClient; you can set another module path in the **Smart cards** dialog. On Linux, the `pcscd` service must be running.
+SSH smart-card login needs a PKCS#11 module for your card. Nightprowl auto-detects OpenSC and ActivClient; you can set another module path under **Settings**, **Smart cards**. On Linux, the `pcscd` service must be running.
 
 ### X11 forwarding
 
@@ -243,7 +247,7 @@ src-tauri/tests/     Container definitions for integration tests
 
 ### Where data lives
 
-Saved connections, snippets, known hosts, pinned certificates and app settings are in `nightprowl.db` in the app data folder (on Windows `%APPDATA%\dev.nightprowl.app`, on macOS `~/Library/Application Support/dev.nightprowl.app`, on Linux `~/.local/share/dev.nightprowl.app`). Secrets are in the OS keyring. Appearance settings, the connection list's width and the ids of recently opened connections (for Quick connect) are in the webview's local storage.
+Saved connections, snippets, known hosts, pinned certificates and app settings are in `nightprowl.db` in the app data folder (on Windows `%APPDATA%\dev.nightprowl.app`, on macOS `~/Library/Application Support/dev.nightprowl.app`, on Linux `~/.local/share/dev.nightprowl.app`). Secrets are in the OS keyring. Appearance settings, the connection list's width and the ids of recently opened connections (for Quick connect and the start page) are in the webview's local storage.
 
 ## Changelog
 

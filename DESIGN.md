@@ -360,7 +360,7 @@ Joined controls (the zoom group) square off their inner corners. Tabs have no ra
 ## Components
 
 ### Icons
-Line icons drawn on a 16-unit grid with a 1.4 stroke and round ends (`components/icons.tsx`: close, plus, minus, play, arrow up, home, refresh, chevrons), matching the app bar's and sidebar's own icons. They are sized in em, so they follow the window text size, and always decorative: the button they sit in carries the name. Never use a Unicode glyph or emoji as an icon.
+Line icons drawn on a 16-unit grid with a 1.4 stroke and round ends (`components/icons.tsx`: close, plus, minus, play, arrow up, home, search, import, export, settings, known hosts, smart card, refresh, chevrons), matching the app bar's and sidebar's own icons. They are sized in em, so they follow the window text size, and always decorative: the button they sit in carries the name. Never use a Unicode glyph or emoji as an icon.
 
 Text selection takes the accent at 32% over the surface, and text fields use the accent as their caret, so neither falls back to the browser's blue.
 
@@ -375,6 +375,11 @@ The tab bar is a strip of bordered cells (36px tall, at most 220px wide) with a 
 
 ### Connection tree rows
 Each row is a protocol tag, the name with a muted host line beneath, and a "go" glyph that appears in accent on hover or selection. Folder headings are uppercase muted group headings with a caret and count.
+
+Import and Export share one row of plain buttons under the search box. The start page's recent connections use the same protocol tag, name and muted target on one line, borderless until hovered; one click connects.
+
+### Settings
+One dialog with a vertical section list on the left (icon and label, the chosen one on the Selected fill) and the section's content on the right. Its height is fixed so changing section never resizes it.
 
 ### Protocol tags and badges
 Small 700-weight pills on a tinted fill: SSH blue, SFTP and WSL green, RDP and serial violet, VNC and Telnet orange. Security badges (FIPS green; Legacy, No NLA, Not encrypted in orange) are the same shape, uppercase.

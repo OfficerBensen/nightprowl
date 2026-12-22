@@ -1,17 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import eyes from "../assets/eyes.png";
-import { ChevronIcon } from "./icons";
+import { ChevronIcon, SearchIcon, SettingsIcon } from "./icons";
 
 interface Props {
-  onImport: () => void;
-  onExport: () => void;
-  onKnownHosts: () => void;
   onSnippets: () => void;
   /** Back to the start page: the welcome screen, sessions stay open in their tabs. */
   onHome: () => void;
   onQuickConnect: () => void;
-  onSmartCards: () => void;
   onAppearance: () => void;
+  onSettings: () => void;
   onReportIssue: () => void;
   onAbout: () => void;
   /** A newer release to offer beside the icons, or null. */
@@ -31,15 +28,6 @@ function PaletteIcon() {
       <circle cx="4.6" cy="7.4" r="1" fill="currentColor" />
       <circle cx="6.6" cy="4.6" r="1" fill="currentColor" />
       <circle cx="10" cy="4.6" r="1" fill="currentColor" />
-    </svg>
-  );
-}
-
-function SearchIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-      <circle cx="7" cy="7" r="4.8" fill="none" stroke="currentColor" strokeWidth="1.4" />
-      <path d="m10.6 10.6 3.6 3.6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
     </svg>
   );
 }
@@ -190,7 +178,7 @@ function fitting(widths: number[], moreWidth: number, available: number): number
   return count;
 }
 
-/** The app bar across the top: logo, tools (the ones that do not fit go under More), and Appearance/About icons. */
+/** The app bar across the top: logo, tools (the ones that do not fit go under More), and Settings/Appearance/About icons. */
 export function Toolbar(props: Props) {
   const tools: Tool[] = [
     { key: "home", label: "Home", title: "Back to the start page; open sessions stay in their tabs", onClick: props.onHome },
@@ -202,11 +190,7 @@ export function Toolbar(props: Props) {
       shortcut: "Ctrl+K",
       icon: <SearchIcon />,
     },
-    { key: "import", label: "Import", onClick: props.onImport },
-    { key: "export", label: "Export", onClick: props.onExport },
-    { key: "known-hosts", label: "Known hosts", onClick: props.onKnownHosts },
     { key: "snippets", label: "Snippets", onClick: props.onSnippets },
-    { key: "smart-cards", label: "Smart cards", onClick: props.onSmartCards },
     { key: "report", label: "Report issue", title: "Report a problem on GitHub, in your browser", onClick: props.onReportIssue },
   ];
 
@@ -261,6 +245,9 @@ export function Toolbar(props: Props) {
             Update to {props.updateVersion}
           </button>
         )}
+        <button type="button" className="icon-btn" aria-label="Settings" title="Settings" onClick={props.onSettings}>
+          <SettingsIcon size={1.4} />
+        </button>
         <button type="button" className="icon-btn" aria-label="Appearance" title="Appearance" onClick={props.onAppearance}>
           <PaletteIcon />
         </button>
