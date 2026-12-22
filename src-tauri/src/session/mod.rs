@@ -8,8 +8,8 @@
 //!   PIN; answered with `answer_secret` (the secret goes straight back, nothing keeps it)
 //! - `session:{id}:data`    — terminal output as a UTF-8 string
 //!
-//! Telnet, serial and WSL terminals (see telnet/, serial.rs, wsl.rs) use the same events
-//! and commands as SSH ones.
+//! Telnet, serial, WSL and local shell terminals (see telnet/, serial.rs, wsl.rs,
+//! local_shell.rs) use the same events and commands as SSH ones.
 //!
 //! RDP and VNC sessions (see rdp/, vnc/) use the same status and host-key events (the
 //! "host key" is the server's TLS certificate); their frames go over a Tauri channel
@@ -38,6 +38,7 @@ use zeroize::Zeroizing;
 use crate::db::Db;
 use crate::db::models::{AuthMethod, Connection, Protocol};
 use crate::error::{AppError, AppResult};
+use crate::local_shell;
 use crate::rdp::{self, RdpCmd, RdpInfo, RdpParams, input::InputEvent};
 use crate::serial;
 use crate::smartcard::{self, CardManager};
@@ -99,7 +100,8 @@ pub enum SessionStatus {
 }
 
 impl SessionStatus {
-    /// Connected, for a terminal with nothing negotiated to show (Telnet, serial, WSL).
+    /// Connected, for a terminal with nothing negotiated to show (Telnet, serial, WSL,
+    /// local shell).
     pub(crate) fn terminal_connected(jump_hosts: Vec<JumpHostInfo>) -> Self {
         SessionStatus::Connected {
             algorithms: None,
@@ -175,7 +177,7 @@ enum Control {
         handle: HandleSlot,
         sftp: SftpSlot,
     },
-    /// Telnet, serial or WSL.
+    /// Telnet, serial, WSL or a local shell.
     Terminal {
         tx: mpsc::UnboundedSender<SessionCmd>,
         protocol: Protocol,
@@ -309,7 +311,7 @@ impl SessionManager {
         Ok(())
     }
 
-    /// Registers a Telnet, serial or WSL session and starts its task; like `open_ssh`.
+    /// Registers a Telnet, serial, WSL or local shell session and starts its task; like `open_ssh`.
     pub fn open_terminal(
         self: &Arc<Self>,
         events: Arc<dyn EventSink>,
@@ -319,7 +321,7 @@ impl SessionManager {
         let protocol = params.connection.protocol;
         if !matches!(
             protocol,
-            Protocol::Telnet | Protocol::Serial | Protocol::Wsl
+            Protocol::Telnet | Protocol::Serial | Protocol::Wsl | Protocol::Shell
         ) {
             return Err(AppError::InvalidInput(format!(
                 "{} connections cannot open a plain terminal",
@@ -341,6 +343,7 @@ impl SessionManager {
             match protocol {
                 Protocol::Serial => serial::run(emit, params, rx).await,
                 Protocol::Wsl => wsl::run(emit, params, rx).await,
+                Protocol::Shell => local_shell::run(emit, params, rx).await,
                 _ => telnet::run(emit, db, params, rx, Replies { host_key, secret }, cards).await,
             }
             manager.remove(id);
@@ -629,7 +632,7 @@ impl SessionManager {
 
 pub(crate) struct Emitter {
     events: Arc<dyn EventSink>,
-    id: Uuid,
+    pub(crate) id: Uuid,
 }
 
 impl Emitter {

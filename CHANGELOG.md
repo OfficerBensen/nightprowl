@@ -6,8 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
+**Before you upgrade:** the first start upgrades the saved-connections database, and this cannot be undone. Version 0.5.0 and older cannot open an upgraded database. If you may want to go back, close Nightprowl and back up its data folder first (on Windows, `%APPDATA%\dev.nightprowl.app`).
+
 ### Added
 
+- Local shell connections: a terminal on this computer, in the same tabs as everything else. On Windows, choose Windows PowerShell, PowerShell 7 (if installed) or Command Prompt; on macOS and Linux, your default shell or PowerShell 7 (if installed). It starts in your home folder with the same rights as Nightprowl. Only the kind of shell is saved, never a path or a command. Split panes, Broadcast, snippets, folders, search, import and export work as usual.
 - The start page has a **Quick connect** button and lists your recent connections; click one to open it.
 - Quick connect can add a host: type a host name or IP address that is not saved, also as `user@host:port`, and choose **Add … as a new connection**. The editor opens with the address filled in.
 - **Settings** (the gear in the app bar), with **Known hosts** and **Smart cards**.

@@ -24,6 +24,7 @@
     "allow-session-break",
     "allow-list-serial-ports",
     "allow-list-wsl-distributions",
+    "allow-list-local-shells",
     "allow-open-rdp-session",
     "allow-rdp-input",
     "allow-rdp-resize",

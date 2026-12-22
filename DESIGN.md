@@ -1,6 +1,6 @@
 ---
 name: Nightprowl
-description: A local-only remote-connection manager for SSH, SFTP, RDP, VNC, Telnet, serial and WSL, built for an all-day shift.
+description: A local-only remote-connection manager for SSH, SFTP, RDP, VNC, Telnet, serial, WSL and local shells, built for an all-day shift.
 colors:
   accent-amber: "#ffc430"
   accent-amber-hover: "#ffd05a"
@@ -382,7 +382,7 @@ Import and Export share one row of plain buttons under the search box. The start
 One dialog with a vertical section list on the left (icon and label, the chosen one on the Selected fill) and the section's content on the right. Its height is fixed so changing section never resizes it.
 
 ### Protocol tags and badges
-Small 700-weight pills on a tinted fill: SSH blue, SFTP and WSL green, RDP and serial violet, VNC and Telnet orange. Security badges (FIPS green; Legacy, No NLA, Not encrypted in orange) are the same shape, uppercase.
+Small 700-weight pills on a tinted fill: SSH and local shells blue, SFTP and WSL green, RDP and serial violet, VNC and Telnet orange. Security badges (FIPS green; Legacy, No NLA, Not encrypted in orange) are the same shape, uppercase.
 
 ### Banners
 Full-width strips under the session bar with tinted fill and a bottom border in the same hue: warnings and the reconnect countdown in orange, broadcast in violet, each with its text first and a small button at the end.

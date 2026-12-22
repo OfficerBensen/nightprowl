@@ -43,8 +43,9 @@ macro_rules! string_enum {
 }
 
 string_enum!(
-    /// What a saved connection opens. `Serial` and `Wsl` are on this computer: their
-    /// `host` is a serial port's name or a WSL distribution, and they have no port number.
+    /// What a saved connection opens. `Serial`, `Wsl` and `Shell` are on this computer:
+    /// their `host` is a serial port's name, a WSL distribution or a `LocalShell`, and they
+    /// have no port number.
     Protocol {
         Ssh => "ssh",
         Sftp => "sftp",
@@ -53,8 +54,32 @@ string_enum!(
         Telnet => "telnet",
         Serial => "serial",
         Wsl => "wsl",
+        Shell => "shell",
     }
 );
+
+string_enum!(
+    /// The shell a `Protocol::Shell` connection opens, saved in its `host`. Only the kind is
+    /// saved, never a path or command, so an imported connection cannot choose a program.
+    LocalShell {
+        // The user's own shell; on Windows, Windows PowerShell.
+        Default => "default",
+        // Windows PowerShell 5.1, part of Windows.
+        PowerShell => "powershell",
+        // PowerShell 7 and later.
+        Pwsh => "pwsh",
+        Cmd => "cmd",
+    }
+);
+
+impl LocalShell {
+    pub const ALL: [LocalShell; 4] = [
+        LocalShell::Default,
+        LocalShell::PowerShell,
+        LocalShell::Pwsh,
+        LocalShell::Cmd,
+    ];
+}
 
 string_enum!(
     SerialParity { None => "none", Odd => "odd", Even => "even" }
@@ -326,7 +351,9 @@ impl AuthMethod {
             Protocol::Rdp => matches!(self, A::None | A::Password | A::SmartCard),
             Protocol::Vnc => matches!(self, A::None | A::Password),
             // The device or shell asks for a login itself, in the terminal.
-            Protocol::Telnet | Protocol::Serial | Protocol::Wsl => matches!(self, A::None),
+            Protocol::Telnet | Protocol::Serial | Protocol::Wsl | Protocol::Shell => {
+                matches!(self, A::None)
+            }
         }
     }
 }
@@ -521,17 +548,24 @@ impl ConnectionInput {
         self.host = match self.protocol {
             Protocol::Serial => normalize_serial_port(&self.host)?,
             Protocol::Wsl => normalize_distribution(&self.host)?,
+            Protocol::Shell => LocalShell::parse(self.host.trim())
+                .map_err(|_| invalid("choose which shell to open"))?
+                .as_str()
+                .to_owned(),
             _ => normalize_host(&self.host)?,
         };
-        if matches!(self.protocol, Protocol::Serial | Protocol::Wsl) {
+        if matches!(
+            self.protocol,
+            Protocol::Serial | Protocol::Wsl | Protocol::Shell
+        ) {
             self.port = 0;
         } else if self.port == 0 {
             return Err(invalid("port must be between 1 and 65535"));
         }
 
         self.username = match self.protocol {
-            // Typed at the device's own login prompt.
-            Protocol::Telnet | Protocol::Serial => String::new(),
+            // Typed at the device's own login prompt; a local shell runs as this user.
+            Protocol::Telnet | Protocol::Serial | Protocol::Shell => String::new(),
             _ => normalize_username(&self.username)?,
         };
         // Also an argument of wsl.exe.
@@ -659,7 +693,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// A connection of a protocol without its own sign-in (Telnet, serial, WSL).
+    /// A connection of a protocol without its own sign-in (Telnet, serial, WSL,
+    /// local shell).
     pub(crate) fn terminal_input(protocol: Protocol, host: &str, port: u16) -> ConnectionInput {
         ConnectionInput {
             protocol,
@@ -770,6 +805,24 @@ pub(crate) mod tests {
             let mut i = terminal_input(Protocol::Wsl, "Ubuntu", 0);
             i.username = bad.into();
             assert!(i.normalize().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn local_shells_are_a_fixed_choice() {
+        for kind in LocalShell::ALL {
+            let mut input = terminal_input(Protocol::Shell, kind.as_str(), 22);
+            input.username = "root".into();
+            input.jump_host_id = Some("hop".into());
+            let n = input.normalize().unwrap();
+            assert_eq!((n.host.as_str(), n.port), (kind.as_str(), 0));
+            assert_eq!((n.username.as_str(), n.jump_host_id), ("", None));
+        }
+        for bad in ["", "bash", r"C:\evil.exe", "/bin/sh", "cmd /c calc", "CMD"] {
+            assert!(
+                terminal_input(Protocol::Shell, bad, 0).normalize().is_err(),
+                "{bad:?}"
+            );
         }
     }
 
@@ -985,6 +1038,7 @@ pub(crate) mod tests {
             Protocol::Telnet,
             Protocol::Serial,
             Protocol::Wsl,
+            Protocol::Shell,
         ] {
             assert_eq!(Protocol::parse(p.as_str()).unwrap(), p);
             assert_eq!(serde_json::to_value(p).unwrap(), p.as_str());

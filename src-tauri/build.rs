@@ -19,6 +19,7 @@ const COMMANDS: &[&str] = &[
     "session_break",
     "list_serial_ports",
     "list_wsl_distributions",
+    "list_local_shells",
     "open_rdp_session",
     "rdp_input",
     "rdp_resize",

@@ -862,7 +862,7 @@ function Welcome({ recent, onConnect, onNewConnection, onQuickConnect }: Welcome
         <li>In a terminal, Ctrl+Shift+C copies the selection and Ctrl+Shift+V pastes. Ctrl+click opens a link.</li>
         <li>Split a terminal with Alt+Shift+Plus or Alt+Shift+Minus; Broadcast (Ctrl+Shift+B) types into several at once; Ctrl+Shift+S types a saved snippet.</li>
         <li>Files opens an SFTP browser on the same SSH connection; transfers show in the bar below.</li>
-        <li>SSH, SFTP, RDP, VNC, Telnet, serial ports and WSL. Smart cards (CAC/PIV) work for SSH sign-in and RDP redirection.</li>
+        <li>SSH, SFTP, RDP, VNC, Telnet, serial ports, WSL and local shells. Smart cards (CAC/PIV) work for SSH sign-in and RDP redirection.</li>
       </ul>
     </div>
   );

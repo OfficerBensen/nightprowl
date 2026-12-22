@@ -1,8 +1,9 @@
-import { DEFAULT_PORTS, type Connection, type Protocol, type SerialSettings } from "./ipc";
+import { DEFAULT_PORTS, SHELL_LABELS, type Connection, type LocalShell, type Protocol, type SerialSettings } from "./ipc";
 
 /** Every word of the query appears in the name, host, user, protocol, notes or tags. */
 export function matches(c: Connection, q: string): boolean {
-  const hay = [c.name, c.host, c.username, c.protocol, c.notes, ...c.tags].join("\n").toLowerCase();
+  const shell = c.protocol === "shell" ? fullTarget(c) : "";
+  const hay = [c.name, c.host, shell, c.username, c.protocol, c.notes, ...c.tags].join("\n").toLowerCase();
   return q
     .toLowerCase()
     .split(/\s+/)
@@ -16,10 +17,11 @@ export function lineSettings(s: SerialSettings): string {
   return `${s.baudRate} ${s.dataBits}${s.parity.charAt(0).toUpperCase()}${s.stopBits}${flow}`;
 }
 
-/** Where a connection goes, with the port even when it is the default: user@host:22, COM3 · 9600 8N1, or a WSL
- * distribution. */
+/** Where a connection goes, with the port even when it is the default: user@host:22, COM3 · 9600 8N1, a WSL
+ * distribution or a local shell. */
 export function fullTarget(c: Connection): string {
   if (c.protocol === "serial") return `${c.host} · ${lineSettings(c.serial)}`;
+  if (c.protocol === "shell") return SHELL_LABELS[c.host as LocalShell] ?? c.host;
   const user = c.username ? `${c.username}@` : "";
   if (c.protocol === "wsl") return `${user}${c.host || "default distribution"}`;
   return `${user}${c.host}:${c.port}`;
@@ -27,7 +29,7 @@ export function fullTarget(c: Connection): string {
 
 /** Like `fullTarget`, with the port only when it is not the protocol's default. */
 export function target(c: Connection): string {
-  if (c.protocol === "serial" || c.protocol === "wsl" || c.port !== DEFAULT_PORTS[c.protocol]) return fullTarget(c);
+  if (c.port === 0 || c.port !== DEFAULT_PORTS[c.protocol]) return fullTarget(c);
   return `${c.username ? `${c.username}@` : ""}${c.host}`;
 }
 

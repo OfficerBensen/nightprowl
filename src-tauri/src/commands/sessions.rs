@@ -1,4 +1,4 @@
-//! Session commands (SSH, Telnet, serial and WSL terminals, RDP and VNC desktops). Output and status flow back
+//! Session commands (SSH, Telnet, serial, WSL and local shell terminals, RDP and VNC desktops). Output and status flow back
 //! as events (see session/); desktop frames come back over the channel passed to
 //! `open_rdp_session` / `open_vnc_session`.
 
@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 
 use super::AppState;
 use super::desktop_window::{self, Area, DesktopWindows};
-use crate::db::models::{Connection, Protocol, normalize_username};
+use crate::db::models::{Connection, LocalShell, Protocol, normalize_username};
 use crate::db::repo;
 use crate::db::window_geometry::WindowGeometry;
 use crate::error::{AppError, AppResult};
@@ -75,7 +75,7 @@ pub async fn open_ssh_session(
     )
 }
 
-/// Starts a Telnet, serial or WSL terminal session for a saved connection; like
+/// Starts a Telnet, serial, WSL or local shell terminal session for a saved connection; like
 /// `open_ssh_session`, but the device or shell does its own sign-in in the terminal.
 #[tauri::command]
 pub async fn open_terminal_session(
@@ -122,6 +122,12 @@ pub async fn list_serial_ports() -> AppResult<Vec<String>> {
 #[tauri::command]
 pub async fn list_wsl_distributions() -> AppResult<Vec<String>> {
     Ok(crate::wsl::list_distributions().await)
+}
+
+/// The local shells this computer has, for the connection editor.
+#[tauri::command]
+pub async fn list_local_shells() -> AppResult<Vec<LocalShell>> {
+    Ok(crate::local_shell::available())
 }
 
 /// The jump hosts (or a VNC or Telnet connection's SSH tunnel) in front of `connection`, outermost
