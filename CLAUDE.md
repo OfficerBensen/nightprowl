@@ -196,6 +196,6 @@ All of these shipped in 0.3.0.
 \- \[x] Quick connect: Ctrl+K box that searches saved connections and opens one
 
 
-\## Unreleased
+\## Release 0.5.0 — done
 
 \- \[x] Telnet, serial port and WSL connections
