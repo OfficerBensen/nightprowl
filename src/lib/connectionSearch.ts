@@ -1,4 +1,4 @@
-import { DEFAULT_PORTS, type Connection, type SerialSettings } from "./ipc";
+import { DEFAULT_PORTS, type Connection, type Protocol, type SerialSettings } from "./ipc";
 
 /** Every word of the query appears in the name, host, user, protocol, notes or tags. */
 export function matches(c: Connection, q: string): boolean {
@@ -60,6 +60,68 @@ export function rankConnections(connections: Connection[], query: string, recent
     .map((c) => ({ c, s: score(c, q) }))
     .sort((a, b) => a.s - b.s || rec(a.c) - rec(b.c) || byName(a.c, b.c))
     .map((x) => x.c);
+}
+
+/** An address typed in Quick connect, to start a new connection with. */
+export interface HostDraft {
+  protocol: Protocol;
+  host: string;
+  port: number;
+  /** Whether the port was typed, or is the protocol's default. */
+  portTyped: boolean;
+  username: string;
+}
+
+/** Protocols a port gives away; any other port, or none, means SSH. */
+const PORT_PROTOCOLS: Partial<Record<number, Protocol>> = { 23: "telnet", 3389: "rdp", 5900: "vnc" };
+
+/** Reads host, host:port, user@host or [IPv6]:port. Null when the text cannot be a host name or address. */
+export function parseHost(text: string): HostDraft | null {
+  const typed = text.trim();
+  const at = typed.lastIndexOf("@");
+  const username = at < 0 ? "" : typed.slice(0, at);
+  const address = typed.slice(at + 1);
+  if (at === 0 || /\s/.test(typed) || typed.length > 255) return null;
+
+  const ipv6 = /^[0-9a-f:.]*:[0-9a-f:.]*:[0-9a-f:.]*(%[\w.-]+)?$/i;
+  const bracketed = /^\[(.+)\](?::(\d+))?$/.exec(address);
+  const plain = /^([\p{L}\p{N}][\p{L}\p{N}._-]*)(?::(\d+))?$/u.exec(address);
+  let host: string | undefined;
+  let portText: string | undefined;
+  if (bracketed) {
+    if (!ipv6.test(bracketed[1] ?? "")) return null;
+    [, host, portText] = bracketed;
+  } else if (ipv6.test(address)) host = address;
+  else if (plain) [, host, portText] = plain;
+  if (!host) return null;
+
+  const typedPort = portText === undefined ? null : Number(portText);
+  if (typedPort !== null && (typedPort < 1 || typedPort > 65535)) return null;
+  const protocol = (typedPort !== null && PORT_PROTOCOLS[typedPort]) || "ssh";
+  return {
+    protocol,
+    host,
+    port: typedPort ?? DEFAULT_PORTS[protocol],
+    portTyped: typedPort !== null,
+    username: protocol === "telnet" ? "" : username,
+  };
+}
+
+/** The typed address as a new connection, or null when it is not one, or when a saved connection has that name or
+ * already goes there. A saved one counts whatever its port or user, unless the text names them. */
+export function unsavedHost(connections: Connection[], query: string): HostDraft | null {
+  const draft = parseHost(query);
+  if (!draft) return null;
+  const name = query.trim().toLowerCase();
+  const saved = connections.some(
+    (c) =>
+      c.name.toLowerCase() === name ||
+      (c.port !== 0 &&
+        c.host.toLowerCase() === draft.host.toLowerCase() &&
+        (!draft.portTyped || c.port === draft.port) &&
+        (!draft.username || c.username === draft.username)),
+  );
+  return saved ? null : draft;
 }
 
 // Recently opened connections, newest first: only their ids, in localStorage (nothing secret).

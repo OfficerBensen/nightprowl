@@ -3,7 +3,7 @@ import { isAt, stepPlace, type Place } from "../lib/connectionOrder";
 import { byName, matches, target } from "../lib/connectionSearch";
 import type { Connection, Folder } from "../lib/ipc";
 import { useRowDrag } from "../lib/rowDrag";
-import { ChevronIcon, PlayIcon, PlusIcon } from "./icons";
+import { ChevronIcon, ExportIcon, ImportIcon, PlayIcon, PlusIcon } from "./icons";
 
 export type Selection = { kind: "connection"; id: string } | { kind: "folder"; id: string } | null;
 
@@ -18,6 +18,8 @@ interface Props {
   onMove: (id: string, to: Place) => void;
   onNewConnection: () => void;
   onNewFolder: () => void;
+  onImport: () => void;
+  onExport: () => void;
 }
 
 /** A place in the list, with how to show it: a line at a row's edge, or a frame around a folder's heading. */
@@ -51,7 +53,7 @@ function profileBadge(c: Connection): ReactNode {
 
 function FolderIcon() {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+    <svg width="1.6em" height="1.6em" viewBox="0 0 16 16" aria-hidden="true">
       <path
         d="M1.5 4.5v8a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-6a1 1 0 0 0-1-1H8L6.5 3.5h-4a1 1 0 0 0-1 1Z M8 7.5v4 M6 9.5h4"
         fill="none"
@@ -278,11 +280,21 @@ export function Sidebar(props: Props) {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <button type="button" className="icon-btn new-folder" aria-label="New folder" title="New folder" onClick={props.onNewFolder}>
+        <button type="button" className="new-folder" aria-label="New folder" title="New folder" onClick={props.onNewFolder}>
           <FolderIcon />
         </button>
         <button type="button" className="primary add" aria-label="New connection" title="New connection" onClick={props.onNewConnection}>
           <PlusIcon size={1.25} />
+        </button>
+      </div>
+      <div className="side-files">
+        <button type="button" title="Add connections from an exported file" onClick={props.onImport}>
+          <ImportIcon />
+          Import
+        </button>
+        <button type="button" title="Save your connections to a file, without passwords" onClick={props.onExport}>
+          <ExportIcon />
+          Export
         </button>
       </div>
       <nav ref={scrollRef} className="tree-scroll" aria-label="Saved connections">

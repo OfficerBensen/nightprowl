@@ -78,6 +78,61 @@ export function HomeIcon(props: IconProps) {
   );
 }
 
+export function SearchIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="7" cy="7" r="4.8" />
+      <path d="m10.6 10.6 3.6 3.6" />
+    </Icon>
+  );
+}
+
+/** Import: an arrow going down into a tray. */
+export function ImportIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M8 2v7.5M5 6.7l3 3 3-3M2.5 10.5v3h11v-3" />
+    </Icon>
+  );
+}
+
+/** Export: an arrow going up out of a tray. */
+export function ExportIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M8 9.7V2M5 5l3-3 3 3M2.5 10.5v3h11v-3" />
+    </Icon>
+  );
+}
+
+export function SettingsIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="8" cy="8" r="2" />
+      <path d="M6.8 1.8h2.4l.4 1.8 1.3.8 1.8-.6 1.2 2.1-1.4 1.2v1.8l1.4 1.2-1.2 2.1-1.8-.6-1.3.8-.4 1.8H6.8l-.4-1.8-1.3-.8-1.8.6-1.2-2.1 1.4-1.2V7.1L2.1 5.9l1.2-2.1 1.8.6 1.3-.8Z" />
+    </Icon>
+  );
+}
+
+/** Known hosts: a server whose identity has been checked. */
+export function KnownHostsIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M13.5 7V3.5a1 1 0 0 0-1-1h-9a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3M2.5 8h6M5 5.2h.01M5 10.8h.01M9 11.6l1.9 1.9 3.6-3.8" />
+    </Icon>
+  );
+}
+
+/** Smart card: a card with its contact chip. */
+export function SmartCardIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="1.5" y="3" width="13" height="10" rx="1.5" />
+      <path d="M4 6h3.5v3.5H4ZM4 7.75h3.5M10 10.5h2" />
+    </Icon>
+  );
+}
+
 export function RefreshIcon(props: IconProps) {
   return (
     <Icon {...props}>
