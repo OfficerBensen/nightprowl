@@ -13,6 +13,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - WSL connections (Windows only): a shell of an installed Linux distribution, or of the default one, optionally as a chosen Linux user. It starts in that user's home folder.
 - All three work with split panes (except serial ports, which can be open only once), Broadcast, snippets, folders, search, import and export.
 
+### Fixed
+
+- The **Not encrypted** badge of a plain VNC session stays visible in a narrow tab or window. It was hidden below 760 pixels, which the default window size can reach.
+
 ## [0.4.0] - 2026-12-21
 
 ### Added
