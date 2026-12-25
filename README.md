@@ -4,6 +4,8 @@ A desktop remote-connection manager for Windows, Linux and macOS. Save your conn
 
 Nightprowl is single-user and local only: no account, no cloud sync, no telemetry. Apart from the servers you connect to, it contacts only GitHub, and only to check for updates: when you ask, or at startup if you turn that on. Passwords and passphrases live in your operating system's keyring, never in the app's database.
 
+Website: [nightprowl.dev](https://nightprowl.dev)
+
 Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript frontend.
 
 [![CI](https://github.com/OfficerBensen/nightprowl/actions/workflows/ci.yml/badge.svg)](https://github.com/OfficerBensen/nightprowl/actions/workflows/ci.yml)

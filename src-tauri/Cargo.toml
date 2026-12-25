@@ -3,6 +3,7 @@ name = "nightprowl"
 version = "0.6.0"
 description = "Cross-platform remote-connection manager (SSH, SFTP, RDP, VNC, Telnet, serial, WSL, local shells)"
 license = "MIT OR Apache-2.0"
+homepage = "https://nightprowl.dev"
 edition = "2024"
 rust-version = "1.94"
 publish = false

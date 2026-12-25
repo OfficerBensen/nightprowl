@@ -40,7 +40,7 @@ pub fn issue_report() -> AppResult<IssueReport> {
     Ok(github::issue_report())
 }
 
-/// Opens one of the project's own GitHub pages in the system browser.
+/// Opens one of the project's own pages (website or GitHub) in the system browser.
 #[tauri::command]
 pub fn open_project_page(app: AppHandle, page: ProjectPage) -> AppResult<()> {
     app.opener()
