@@ -86,6 +86,12 @@ export function AboutDialog({ info, update, onUpdate, onReportIssue, onClose }: 
             Local only: no cloud sync, no telemetry. Passwords and passphrases are kept in the operating system's keyring, never
             in the app's database.
           </p>
+          <p>
+            Website:{" "}
+            <button type="button" className="link accent" title="Open in your browser" onClick={() => openPage({ page: "website" })}>
+              nightprowl.dev
+            </button>
+          </p>
 
           <section className="about-updates" aria-label="Updates">
             <div role="status">

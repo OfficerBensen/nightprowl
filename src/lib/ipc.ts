@@ -36,7 +36,7 @@ export interface IssueReport {
 }
 
 /** The project's own GitHub pages; the backend builds the address. */
-export type ProjectPage = { page: "new_issue" } | { page: "releases" } | { page: "release"; version: string };
+export type ProjectPage = { page: "website" } | { page: "new_issue" } | { page: "releases" } | { page: "release"; version: string };
 
 export type Protocol = "ssh" | "sftp" | "rdp" | "vnc" | "telnet" | "serial" | "wsl" | "shell";
 /** Mirrors `db::models::LocalShell`: which shell a "shell" connection opens, saved in its `host`. */

@@ -1,4 +1,5 @@
-//! The project's GitHub repo: the update check, and the pages the app opens there.
+//! The project's GitHub repo: the update check, and the project pages the app opens (there
+//! and on the website).
 //!
 //! The check is one anonymous GET for the public release list; nothing about the user, the
 //! machine or the running version is sent. The answer is untrusted: only a strict `vX.Y.Z`
@@ -16,6 +17,7 @@ use crate::error::{AppError, AppResult};
 use crate::tls;
 
 const REPO: &str = "OfficerBensen/nightprowl";
+const WEBSITE: &str = "https://nightprowl.dev";
 const API_HOST: &str = "api.github.com";
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// Ten releases with their notes and asset lists are far below this.
@@ -305,10 +307,11 @@ pub fn issue_report() -> IssueReport {
     }
 }
 
-/// The only pages of the repo the app opens.
+/// The only project pages the app opens: its website, and pages of the repo.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "page", rename_all = "snake_case")]
 pub enum ProjectPage {
+    Website,
     NewIssue,
     Releases,
     Release { version: String },
@@ -318,6 +321,7 @@ impl ProjectPage {
     pub fn url(&self) -> AppResult<String> {
         let base = format!("https://github.com/{REPO}");
         Ok(match self {
+            Self::Website => WEBSITE.to_owned(),
             Self::NewIssue => {
                 let report = issue_report();
                 format!(
@@ -494,6 +498,12 @@ mod tests {
         assert!(body.contains("%0A1.%20%0A"));
         assert!(!body.contains(['&', '#', ' ', '\n', '+']));
         assert_eq!(encode("a&b=ü/+"), "a%26b%3D%C3%BC%2F%2B");
+    }
+
+    #[test]
+    fn website_link_is_the_project_site() {
+        let page: ProjectPage = serde_json::from_str(r#"{"page":"website"}"#).unwrap();
+        assert_eq!(page.url().unwrap(), "https://nightprowl.dev");
     }
 
     #[test]

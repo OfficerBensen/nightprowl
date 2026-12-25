@@ -41,6 +41,7 @@
     "active": true,
     "targets": "all",
     "category": "Utility",
+    "homepage": "https://nightprowl.dev",
     "license": "MIT OR Apache-2.0",
     "resources": {
       "../LICENSE-MIT": "LICENSE-MIT",
