@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-25
+
 ### Added
 
 - The About box links to the Nightprowl website, [nightprowl.dev](https://nightprowl.dev), and the installers name it as the app's home page.
