@@ -1,10 +1,10 @@
 # Nightprowl
 
-A desktop remote-connection manager for Windows, Linux and macOS. Save your connections, open many sessions at once in tabs, and work over SSH, SFTP, RDP, VNC, Telnet, serial ports, WSL and local shells such as PowerShell from one window.
+A free, open-source remote connection manager for Windows, Linux and macOS. Save your connections, open many sessions at once in tabs, and work over SSH, SFTP, RDP, VNC, Telnet, serial ports, WSL and local shells such as PowerShell from one window.
 
 Nightprowl is single-user and local only: no account, no cloud sync, no telemetry. Apart from the servers you connect to, it contacts only GitHub, and only to check for updates: when you ask, or at startup if you turn that on. Passwords and passphrases live in your operating system's keyring, never in the app's database.
 
-Website: [nightprowl.dev](https://nightprowl.dev)
+**[Website](https://nightprowl.dev)** · **[Download](https://nightprowl.dev/download)**
 
 Built with [Tauri 2](https://tauri.app) and Rust, with a React + TypeScript frontend.
 
