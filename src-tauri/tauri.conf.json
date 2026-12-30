@@ -44,6 +44,8 @@
     "homepage": "https://nightprowl.dev",
     "license": "MIT OR Apache-2.0",
     "resources": {
+      "../README.md": "README.md",
+      "../CHANGELOG.md": "CHANGELOG.md",
       "../LICENSE-MIT": "LICENSE-MIT",
       "../LICENSE-APACHE": "LICENSE-APACHE",
       "../THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"

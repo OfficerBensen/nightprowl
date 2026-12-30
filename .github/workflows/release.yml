@@ -142,7 +142,9 @@ jobs:
           & 7z x -y "-o$x" $setup[0].FullName | Out-Null
           if ($LASTEXITCODE) { throw "7z could not unpack $($setup[0].Name)" }
           Remove-Item -Recurse -Force (Join-Path $x '$PLUGINSDIR'), (Join-Path $x '$TEMP'), (Join-Path $x 'uninstall.exe') -ErrorAction SilentlyContinue
-          foreach ($f in 'nightprowl.exe', 'vcxsrv/vcxsrv.exe') {
+          # The docs and licenses this tag bundles (older tags bundle fewer).
+          $docs = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json -AsHashtable).bundle.resources.Values
+          foreach ($f in @('nightprowl.exe', 'vcxsrv/vcxsrv.exe') + @($docs | Where-Object { $_ })) {
             if (-not (Test-Path (Join-Path $x $f))) { throw "$f missing from the portable files" }
           }
           $zip = $setup[0].Name -replace '-setup\.exe$', '-portable.zip'
