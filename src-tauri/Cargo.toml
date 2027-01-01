@@ -47,7 +47,7 @@ tauri-plugin-opener = "2"
 # cliprdr (0.3.0): the clipboard channel, for connections with "Share clipboard" on.
 ironrdp = { version = "0.18", default-features = false, features = ["core", "pdu", "connector", "session", "graphics", "input", "svc", "dvc", "displaycontrol", "rdpdr", "rdpsnd", "cliprdr"] }
 # Async framing over a tokio stream (reqwest/Kerberos network client off).
-ironrdp-tokio = { version = "0.13", default-features = false }
+ironrdp-tokio = { version = "0.14", default-features = false }
 # TLS to the RDP server, on the aws-lc-rs backend russh already uses.
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12", "logging"] }
 # OS trust store: certificates that chain to it are accepted without a prompt.
